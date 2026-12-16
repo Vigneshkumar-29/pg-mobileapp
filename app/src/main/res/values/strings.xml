@@ -1,0 +1,137 @@
+<resources>
+    <string name="app_name">NestPG</string>
+
+    <!-- Navigation -->
+    <string name="nav_overview">Overview</string>
+    <string name="nav_rooms">Rooms</string>
+    <string name="nav_tenants">Tenants</string>
+    <string name="nav_rent">Rent</string>
+    <string name="nav_issues">Issues</string>
+
+    <!-- Overview -->
+    <string name="default_pg_name">My PG Residence</string>
+    <string name="default_pg_address">Tap settings to add address &amp; contact</string>
+    <string name="occupancy_title">Bed Occupancy</string>
+    <string name="rent_collection_title">Rent Collection</string>
+    <string name="quick_actions_title">Quick Actions</string>
+    <string name="action_add_room">Add Room</string>
+    <string name="action_checkin_tenant">Check-in</string>
+    <string name="action_generate_rent">Bill Month</string>
+    <string name="action_log_issue">Log Issue</string>
+    <string name="attention_needed_title">Needs Attention</string>
+    <string name="all_caught_up">All caught up! No pending dues or urgent issues.</string>
+    <string name="welcome_empty_title">Set up your PG property</string>
+    <string name="welcome_empty_subtitle">Add rooms with bed capacities and check in tenants to track occupancy, monthly rent, and maintenance effortlessly.</string>
+    <string name="btn_add_first_room">Add First Room</string>
+    <string name="btn_load_sample_data">Load Sample PG</string>
+    <string name="btn_edit_property">Property Info</string>
+
+    <!-- Rooms -->
+    <string name="rooms_title">Rooms &amp; Beds</string>
+    <string name="filter_all_floors">All Floors</string>
+    <string name="filter_vacant_only">Vacant Only</string>
+    <string name="empty_rooms_title">No rooms added yet</string>
+    <string name="empty_rooms_subtitle">Create rooms by floor, sharing type, and rent per bed to start assigning tenants.</string>
+    <string name="dialog_add_room">Add New Room</string>
+    <string name="dialog_edit_room">Edit Room</string>
+    <string name="label_room_number">Room Number (e.g., 101)</string>
+    <string name="label_floor">Floor Number</string>
+    <string name="label_total_beds">Total Beds</string>
+    <string name="label_rent_per_bed">Monthly Rent per Bed</string>
+    <string name="label_security_deposit">Default Security Deposit</string>
+    <string name="label_has_ac">Air Conditioned (AC)</string>
+    <string name="label_attached_bath">Attached Bathroom</string>
+    <string name="label_notes">Notes (optional)</string>
+
+    <!-- Tenants -->
+    <string name="tenants_title">Tenants</string>
+    <string name="search_tenants_hint">Search name, phone, or room…</string>
+    <string name="filter_active">Active</string>
+    <string name="filter_vacated">Vacated</string>
+    <string name="empty_tenants_title">No tenants found</string>
+    <string name="empty_tenants_subtitle">Check in tenants to available beds to track rent, ID proofs, and contacts.</string>
+    <string name="dialog_checkin_tenant">Check-in Tenant</string>
+    <string name="dialog_edit_tenant">Edit Tenant</string>
+    <string name="label_full_name">Full Name</string>
+    <string name="label_phone">Phone Number</string>
+    <string name="label_select_room">Select Room</string>
+    <string name="label_bed_label">Bed Label (e.g., Bed A)</string>
+    <string name="label_monthly_rent">Monthly Rent</string>
+    <string name="label_deposit_paid">Security Deposit</string>
+    <string name="label_id_proof_type">ID Proof Type</string>
+    <string name="label_id_proof_number">ID Proof Number</string>
+    <string name="label_emergency_contact">Emergency Contact</string>
+    <string name="action_call_tenant">Call Tenant</string>
+    <string name="action_vacate_tenant">Mark Vacated</string>
+    <string name="action_reactivate_tenant">Re-activate</string>
+
+    <!-- Rent -->
+    <string name="rent_title">Rent Ledger</string>
+    <string name="btn_generate_dues">Generate Dues</string>
+    <string name="empty_rent_title">No rent records for this month</string>
+    <string name="empty_rent_subtitle">Tap Generate Dues to create monthly rent bills for all active tenants.</string>
+    <string name="dialog_record_payment">Record Rent Payment</string>
+    <string name="label_amount_paid">Amount Received</string>
+    <string name="label_payment_mode">Payment Mode</string>
+    <string name="label_payment_note">Transaction Ref / Note</string>
+
+    <!-- Maintenance -->
+    <string name="issues_title">Maintenance &amp; Issues</string>
+    <string name="empty_issues_title">No maintenance issues</string>
+    <string name="empty_issues_subtitle">Log plumbing, electrical, Wi-Fi, or housekeeping requests and track resolution.</string>
+    <string name="dialog_add_issue">Log Maintenance Issue</string>
+    <string name="label_issue_title">Issue Summary</string>
+    <string name="label_issue_category">Category</string>
+    <string name="label_issue_priority">Priority</string>
+    <string name="label_issue_description">Details</string>
+
+    <!-- Property Settings -->
+    <string name="dialog_property_settings">PG Property Details</string>
+    <string name="label_pg_name">PG / Hostel Name</string>
+    <string name="label_pg_address">Address / Locality</string>
+    <string name="label_manager_name">Manager / Owner Name</string>
+    <string name="label_manager_phone">Manager Phone</string>
+    <string name="label_rent_due_day">Monthly Rent Due Day (1–28)</string>
+    <string name="label_owner_pin">Owner Login PIN (4 digits)</string>
+    <string name="label_owner_upi_id">PG UPI ID (optional, for resident payments)</string>
+
+    <!-- Dual Role Login -->
+    <string name="login_subtitle">Choose your role to continue</string>
+    <string name="role_owner">PG Owner</string>
+    <string name="role_customer">Customer</string>
+    <string name="owner_login_title">Owner Workspace</string>
+    <string name="owner_login_desc">Manage rooms, check-ins, monthly rent &amp; UTR verification, move-outs, and complaints.</string>
+    <string name="owner_pin_label">4-Digit Owner PIN</string>
+    <string name="owner_pin_hint">Default PIN is 1234 (changeable in Property Settings)</string>
+    <string name="btn_sign_in_owner">Sign In as Owner</string>
+    <string name="customer_login_title">Resident Portal</string>
+    <string name="customer_login_desc">Check your room &amp; rent bills, submit payments for verification, file move-out notices, and track complaints.</string>
+    <string name="customer_phone_label">Registered Phone Number</string>
+    <string name="btn_sign_in_customer">Sign In as Customer</string>
+    <string name="btn_try_demo_customer">Try Demo Customer</string>
+    <string name="customer_checkin_note">New resident? Ask your PG Owner to check you in first, or explore with the demo account.</string>
+    <string name="action_sign_out">Switch Role / Sign Out</string>
+    <string name="cd_sign_out">Sign out</string>
+
+    <!-- Customer Portal -->
+    <string name="cnav_stay">My Stay</string>
+    <string name="cnav_rent">My Rent</string>
+    <string name="cnav_complaints">Complaints</string>
+    <string name="customer_raise_complaint">Raise Complaint</string>
+    <string name="customer_call_manager">Call Manager</string>
+    <string name="customer_pay_rent">Pay Rent</string>
+    <string name="customer_pay_now">Pay Now</string>
+    <string name="customer_my_rent_title">My Rent Ledger</string>
+    <string name="customer_complaints_title">My Complaints</string>
+
+    <!-- Common -->
+    <string name="action_save">Save</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_edit">Edit</string>
+    <string name="action_close">Close</string>
+    <string name="cd_hero_banner">PG residence building illustration</string>
+    <string name="cd_settings">Property settings</string>
+    <string name="cd_prev_month">Previous month</string>
+    <string name="cd_next_month">Next month</string>
+</resources>

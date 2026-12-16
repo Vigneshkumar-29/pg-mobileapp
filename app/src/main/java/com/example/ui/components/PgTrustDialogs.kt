@@ -1,0 +1,687 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.data.model.MoveOutNoticeEntity
+import com.example.data.model.MoveOutStatus
+import com.example.data.model.RentRecordWithDetails
+import com.example.ui.theme.DmMonoFontFamily
+import com.example.ui.util.BillingMonthUtil
+import java.util.concurrent.TimeUnit
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun EditRentBillDialog(
+    recordDetails: RentRecordWithDetails,
+    currencySymbol: String,
+    onDismiss: () -> Unit,
+    onSave: (baseRent: Int, electricityCharge: Int, extraAdjustment: Int, note: String) -> Unit
+) {
+    val record = recordDetails.record
+    var baseRentText by remember { mutableStateOf(record.effectiveBaseRent.toString()) }
+    var electricityText by remember { mutableStateOf(record.electricityCharge.toString()) }
+    var isDiscount by remember { mutableStateOf(record.extraAdjustment < 0) }
+    var adjustmentAbsText by remember { mutableStateOf(kotlin.math.abs(record.extraAdjustment).toString()) }
+    var note by remember { mutableStateOf(record.note) }
+
+    val baseVal = baseRentText.toIntOrNull() ?: 0
+    val elecVal = electricityText.toIntOrNull() ?: 0
+    val adjAbs = adjustmentAbsText.toIntOrNull() ?: 0
+    val signedAdj = if (isDiscount) -adjAbs else adjAbs
+    val totalDue = (baseVal + elecVal + signedAdj).coerceAtLeast(0)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Bolt,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "Monthly Bill & Utilities",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                    )
+                }
+                Text(
+                    text = "${recordDetails.tenantName} · Room ${recordDetails.roomNumber} · ${BillingMonthUtil.formatMonthLabel(record.billingMonth)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OutlinedTextField(
+                    value = baseRentText,
+                    onValueChange = { baseRentText = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("Base Monthly Rent ($currencySymbol)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("bill_base_rent_input")
+                )
+
+                OutlinedTextField(
+                    value = electricityText,
+                    onValueChange = { electricityText = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("AC / Electricity Split ($currencySymbol)") },
+                    placeholder = { Text("0") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("bill_electricity_input")
+                )
+
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(0, 400, 650, 900, 1200).forEach { preset ->
+                        FilterChip(
+                            selected = elecVal == preset,
+                            onClick = { electricityText = preset.toString() },
+                            label = {
+                                Text(
+                                    if (preset == 0) "No Elec"
+                                    else "+${BillingMonthUtil.formatCurrency(preset, currencySymbol)}"
+                                )
+                            }
+                        )
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = !isDiscount,
+                            onClick = { isDiscount = false },
+                            label = { Text("+ Extra / Late Fee") }
+                        )
+                        FilterChip(
+                            selected = isDiscount,
+                            onClick = { isDiscount = true },
+                            label = { Text("- Mess Cut / Discount") }
+                        )
+                    }
+                    OutlinedTextField(
+                        value = adjustmentAbsText,
+                        onValueChange = { adjustmentAbsText = it.filter { ch -> ch.isDigit() } },
+                        label = {
+                            Text(
+                                if (isDiscount) "Deduction Amount ($currencySymbol)"
+                                else "Extra Charge Amount ($currencySymbol)"
+                            )
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("bill_adjustment_input")
+                    )
+                }
+
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    label = { Text("Meter Reading / Note (optional)") },
+                    placeholder = { Text("e.g. AC sub-meter 58 units") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = "Updated Total Due",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Text(
+                                text = "Visible immediately to resident",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Text(
+                            text = BillingMonthUtil.formatCurrency(totalDue, currencySymbol),
+                            fontFamily = DmMonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 20.sp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(baseVal, elecVal, signedAdj, note.trim()) },
+                enabled = baseVal > 0,
+                modifier = Modifier.testTag("save_bill_breakdown_button")
+            ) {
+                Text("Update Bill")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun RejectPaymentDialog(
+    recordDetails: RentRecordWithDetails,
+    onDismiss: () -> Unit,
+    onConfirmReject: (reason: String) -> Unit
+) {
+    val quickReasons = listOf(
+        "Amount not credited in bank",
+        "UTR reference mismatch",
+        "Incorrect transfer amount",
+        "Duplicate screenshot / ref"
+    )
+    var reason by remember { mutableStateOf(quickReasons.first()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Flag,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error
+                )
+                Text(
+                    text = "Flag Payment Submission",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "${recordDetails.tenantName} (Room ${recordDetails.roomNumber}) submitted Ref: ${recordDetails.record.submittedRef.ifBlank { "No UTR" }}.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    quickReasons.forEach { preset ->
+                        FilterChip(
+                            selected = reason == preset,
+                            onClick = { reason = preset },
+                            label = { Text(preset) }
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = reason,
+                    onValueChange = { reason = it },
+                    label = { Text("Reason shown to resident") },
+                    maxLines = 2,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("reject_reason_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirmReject(reason.trim()) },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError
+                ),
+                modifier = Modifier.testTag("confirm_reject_payment_button")
+            ) {
+                Text("Flag & Revert")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SubmitMoveOutDialog(
+    depositHeld: Int,
+    pendingRent: Int,
+    currencySymbol: String,
+    onDismiss: () -> Unit,
+    onSubmit: (plannedVacateDateMillis: Long, reason: String) -> Unit
+) {
+    val noticeOptions = listOf(30, 45, 60, 15)
+    var selectedDays by remember { mutableIntStateOf(30) }
+    var reason by remember { mutableStateOf("") }
+    val now = remember { System.currentTimeMillis() }
+    val plannedMillis = now + TimeUnit.DAYS.toMillis(selectedDays.toLong())
+    val estimatedRefund = (depositHeld - pendingRent).coerceAtLeast(0)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.CalendarMonth,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = "Give Move-Out Notice",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Submitting a digital notice timestamps your vacate request so there is zero confusion over your 30-day notice period and security deposit refund.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Planned Vacate Timeline",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        noticeOptions.forEach { days ->
+                            FilterChip(
+                                selected = selectedDays == days,
+                                onClick = { selectedDays = days },
+                                label = { Text("$days Days") },
+                                modifier = Modifier.testTag("moveout_days_$days")
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Planned Move-Out Date: ${BillingMonthUtil.formatDate(plannedMillis)}",
+                        fontFamily = DmMonoFontFamily,
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    if (selectedDays < 30) {
+                        Text(
+                            text = "Note: Less than 30 days' notice may be subject to PG house-rule deductions.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                }
+
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Security Deposit Held", style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                BillingMonthUtil.formatCurrency(depositHeld, currencySymbol),
+                                fontFamily = DmMonoFontFamily,
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                        }
+                        if (pendingRent > 0) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Current Pending Dues", style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    "-${BillingMonthUtil.formatCurrency(pendingRent, currencySymbol)}",
+                                    fontFamily = DmMonoFontFamily,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                            }
+                        }
+                        HorizontalDivider(
+                            modifier = Modifier.padding(vertical = 4.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                "Estimated Refund",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                            )
+                            Text(
+                                BillingMonthUtil.formatCurrency(estimatedRefund, currencySymbol),
+                                fontFamily = DmMonoFontFamily,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = reason,
+                    onValueChange = { reason = it },
+                    label = { Text("Reason (optional)") },
+                    placeholder = { Text("e.g. Relocating office, shifting to flat") },
+                    maxLines = 2,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("moveout_reason_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSubmit(plannedMillis, reason.trim()) },
+                modifier = Modifier.testTag("confirm_submit_moveout_button")
+            ) {
+                Text("Submit Notice")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        }
+    )
+}
+
+@Composable
+fun SettleMoveOutDialog(
+    notice: MoveOutNoticeEntity,
+    currentPendingRent: Int,
+    currencySymbol: String,
+    onDismiss: () -> Unit,
+    onApproveOnly: () -> Unit,
+    onSettleAndVacate: (pendingRentDeducted: Int, otherDeductions: Int, deductionNote: String) -> Unit
+) {
+    var pendingRentText by remember { mutableStateOf(currentPendingRent.toString()) }
+    var otherDeductionsText by remember { mutableStateOf("0") }
+    var deductionNote by remember { mutableStateOf(notice.deductionNote) }
+
+    val pendingVal = pendingRentText.toIntOrNull() ?: 0
+    val otherVal = otherDeductionsText.toIntOrNull() ?: 0
+    val netRefund = (notice.depositHeld - pendingVal - otherVal).coerceAtLeast(0)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.VerifiedUser,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "Move-Out & Deposit Settlement",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                    )
+                }
+                Text(
+                    text = "${notice.tenantName} · Room ${notice.roomNumberLabel}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Notice Filed: ${BillingMonthUtil.formatDate(notice.noticeDateMillis)}",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            MoveOutStatusBadge(notice.moveOutStatus)
+                        }
+                        Text(
+                            text = "Planned Vacate: ${BillingMonthUtil.formatDate(notice.plannedVacateDateMillis)}",
+                            fontFamily = DmMonoFontFamily,
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        if (notice.reason.isNotBlank()) {
+                            Text(
+                                text = "Reason: ${notice.reason}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                if (notice.moveOutStatus == MoveOutStatus.REQUESTED) {
+                    FilledTonalButton(
+                        onClick = onApproveOnly,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("acknowledge_moveout_button")
+                    ) {
+                        Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Acknowledge Notice (Vacating Later)")
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+
+                Text(
+                    text = "Final Checkout & Refund Calculation",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Security Deposit Held", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        BillingMonthUtil.formatCurrency(notice.depositHeld, currencySymbol),
+                        fontFamily = DmMonoFontFamily,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold)
+                    )
+                }
+
+                OutlinedTextField(
+                    value = pendingRentText,
+                    onValueChange = { pendingRentText = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("Deduct Pending Rent / Utility ($currencySymbol)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settle_pending_rent_input")
+                )
+
+                OutlinedTextField(
+                    value = otherDeductionsText,
+                    onValueChange = { otherDeductionsText = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("Cleaning / Damage Deductions ($currencySymbol)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settle_other_deductions_input")
+                )
+
+                OutlinedTextField(
+                    value = deductionNote,
+                    onValueChange = { deductionNote = it },
+                    label = { Text("Settlement Note (optional)") },
+                    placeholder = { Text("e.g. Room keys returned, painting deduction") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = "Net Refund Payable",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Text(
+                                text = "Frees the bed immediately",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Text(
+                            text = BillingMonthUtil.formatCurrency(netRefund, currencySymbol),
+                            fontFamily = DmMonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 20.sp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSettleAndVacate(pendingVal, otherVal, deductionNote.trim()) },
+                modifier = Modifier.testTag("confirm_settle_moveout_button")
+            ) {
+                Text("Settle & Vacate")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        }
+    )
+}

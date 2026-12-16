@@ -1,0 +1,738 @@
+package com.example.ui.viewmodel
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.example.data.model.CustomerPortalState
+import com.example.data.model.DashboardSummary
+import com.example.data.model.IssueCategory
+import com.example.data.model.IssuePriority
+import com.example.data.model.IssueStatus
+import com.example.data.model.MaintenanceIssueEntity
+import com.example.data.model.MoveOutNoticeEntity
+import com.example.data.model.MoveOutStatus
+import com.example.data.model.PaymentMode
+import com.example.data.model.PgProfileEntity
+import com.example.data.model.RentRecordEntity
+import com.example.data.model.RentRecordWithDetails
+import com.example.data.model.RentStatus
+import com.example.data.model.RoomEntity
+import com.example.data.model.RoomWithOccupancy
+import com.example.data.model.TenantEntity
+import com.example.data.model.TenantWithDetails
+import com.example.data.model.UserRole
+import com.example.data.model.UserSessionEntity
+import com.example.data.repository.PgRepository
+import com.example.ui.util.BillingMonthUtil
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+enum class RentFilter(val label: String) {
+    ALL("All"),
+    VERIFYING("Verifying"),
+    PENDING("Pending"),
+    PARTIAL("Partial"),
+    PAID("Paid")
+}
+
+enum class IssueFilter(val label: String) {
+    ACTIVE("Active"),
+    OPEN("Open"),
+    IN_PROGRESS("In Progress"),
+    RESOLVED("Resolved"),
+    ALL("All")
+}
+
+data class PgUiState(
+    val session: UserSessionEntity = UserSessionEntity(),
+    val authError: String? = null,
+    val profile: PgProfileEntity = PgProfileEntity(),
+    val selectedBillingMonth: String = BillingMonthUtil.currentMonthKey(),
+    val rooms: List<RoomWithOccupancy> = emptyList(),
+    val filteredRooms: List<RoomWithOccupancy> = emptyList(),
+    val availableFloors: List<Int> = emptyList(),
+    val selectedFloor: Int? = null,
+    val vacantOnly: Boolean = false,
+    val tenants: List<TenantWithDetails> = emptyList(),
+    val filteredTenants: List<TenantWithDetails> = emptyList(),
+    val tenantSearchQuery: String = "",
+    val showVacatedTenants: Boolean = false,
+    val allRentRecords: List<RentRecordEntity> = emptyList(),
+    val monthRentRecords: List<RentRecordWithDetails> = emptyList(),
+    val filteredRentRecords: List<RentRecordWithDetails> = emptyList(),
+    val pendingVerificationRecords: List<RentRecordWithDetails> = emptyList(),
+    val rentFilter: RentFilter = RentFilter.ALL,
+    val issues: List<MaintenanceIssueEntity> = emptyList(),
+    val filteredIssues: List<MaintenanceIssueEntity> = emptyList(),
+    val issueFilter: IssueFilter = IssueFilter.ACTIVE,
+    val moveOutNotices: List<MoveOutNoticeEntity> = emptyList(),
+    val activeMoveOutNotices: List<MoveOutNoticeEntity> = emptyList(),
+    val summary: DashboardSummary = DashboardSummary(),
+    val customerPortal: CustomerPortalState = CustomerPortalState(),
+    val isLoaded: Boolean = false
+)
+
+private data class FilterState(
+    val billingMonth: String,
+    val selectedFloor: Int?,
+    val vacantOnly: Boolean,
+    val tenantSearch: String,
+    val showVacatedTenants: Boolean,
+    val rentFilter: RentFilter,
+    val issueFilter: IssueFilter
+)
+
+private data class SessionAndMoveOutData(
+    val session: UserSessionEntity,
+    val moveOutNotices: List<MoveOutNoticeEntity>,
+    val authError: String?
+)
+
+class PgViewModel(private val repository: PgRepository) : ViewModel() {
+
+    private val _selectedBillingMonth = MutableStateFlow(BillingMonthUtil.currentMonthKey())
+    private val _selectedFloor = MutableStateFlow<Int?>(null)
+    private val _vacantOnly = MutableStateFlow(false)
+    private val _tenantSearch = MutableStateFlow("")
+    private val _showVacatedTenants = MutableStateFlow(false)
+    private val _rentFilter = MutableStateFlow(RentFilter.ALL)
+    private val _issueFilter = MutableStateFlow(IssueFilter.ACTIVE)
+    private val _authError = MutableStateFlow<String?>(null)
+
+    private val _snackbarMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val snackbarMessages: SharedFlow<String> = _snackbarMessages.asSharedFlow()
+
+    private val filterFlow = combine(
+        _selectedBillingMonth,
+        _selectedFloor,
+        _vacantOnly,
+        _tenantSearch,
+        _showVacatedTenants
+    ) { month, floor, vacantOnly, search, showVacated ->
+        FilterState(
+            billingMonth = month,
+            selectedFloor = floor,
+            vacantOnly = vacantOnly,
+            tenantSearch = search,
+            showVacatedTenants = showVacated,
+            rentFilter = RentFilter.ALL,
+            issueFilter = IssueFilter.ACTIVE
+        )
+    }.combine(_rentFilter) { base, rentFilter ->
+        base.copy(rentFilter = rentFilter)
+    }.combine(_issueFilter) { base, issueFilter ->
+        base.copy(issueFilter = issueFilter)
+    }
+
+    private val dataFlow = combine(
+        repository.profile,
+        repository.rooms,
+        repository.tenants,
+        repository.rentRecords,
+        repository.issues
+    ) { profile, rooms, tenants, rentRecords, issues ->
+        RawPgData(profile, rooms, tenants, rentRecords, issues)
+    }
+
+    private val sessionAndMoveOutFlow = combine(
+        repository.session,
+        repository.moveOutNotices,
+        _authError
+    ) { session, moveOutNotices, authError ->
+        SessionAndMoveOutData(session, moveOutNotices, authError)
+    }
+
+    val uiState: StateFlow<PgUiState> = combine(
+        dataFlow,
+        filterFlow,
+        sessionAndMoveOutFlow
+    ) { raw, filters, community ->
+        val roomById = raw.rooms.associateBy { it.id }
+        val activeTenantsByRoom = raw.tenants.filter { it.isActive }.groupBy { it.roomId }
+
+        val roomsWithOccupancy = raw.rooms.map { room ->
+            RoomWithOccupancy(
+                room = room,
+                activeTenants = activeTenantsByRoom[room.id].orEmpty()
+            )
+        }
+
+        val availableFloors = raw.rooms.map { it.floor }.distinct().sorted()
+        val effectiveFloor = filters.selectedFloor?.takeIf { it in availableFloors }
+
+        val filteredRooms = roomsWithOccupancy.filter { item ->
+            val floorMatch = effectiveFloor == null || item.room.floor == effectiveFloor
+            val vacantMatch = !filters.vacantOnly || item.vacantBeds > 0
+            floorMatch && vacantMatch
+        }
+
+        val activeMoveOuts = community.moveOutNotices.filter {
+            it.moveOutStatus == MoveOutStatus.REQUESTED || it.moveOutStatus == MoveOutStatus.APPROVED
+        }
+        val activeMoveOutByTenant = activeMoveOuts.associateBy { it.tenantId }
+
+        val monthRecordsRaw = raw.rentRecords.filter { it.billingMonth == filters.billingMonth }
+        val monthRecordByTenant = monthRecordsRaw.associateBy { it.tenantId }
+
+        val tenantsWithDetails = raw.tenants.map { tenant ->
+            val room = roomById[tenant.roomId]
+            TenantWithDetails(
+                tenant = tenant,
+                roomNumber = room?.roomNumber ?: "Unassigned",
+                floor = room?.floor ?: 0,
+                currentMonthRent = monthRecordByTenant[tenant.id],
+                activeMoveOutNotice = activeMoveOutByTenant[tenant.id]
+            )
+        }
+
+        val searchTerm = filters.tenantSearch.trim().lowercase()
+        val filteredTenants = tenantsWithDetails.filter { item ->
+            val statusMatch = if (filters.showVacatedTenants) !item.tenant.isActive else item.tenant.isActive
+            val queryMatch = searchTerm.isEmpty() ||
+                item.tenant.fullName.lowercase().contains(searchTerm) ||
+                item.tenant.phone.lowercase().contains(searchTerm) ||
+                item.roomNumber.lowercase().contains(searchTerm)
+            statusMatch && queryMatch
+        }
+
+        val tenantById = raw.tenants.associateBy { it.id }
+        fun toRentDetails(record: RentRecordEntity): RentRecordWithDetails {
+            val tenant = tenantById[record.tenantId]
+            val room = roomById[record.roomId] ?: tenant?.let { roomById[it.roomId] }
+            return RentRecordWithDetails(
+                record = record,
+                tenantName = tenant?.fullName ?: "Former Tenant",
+                tenantPhone = tenant?.phone ?: "",
+                roomNumber = room?.roomNumber ?: "-",
+                bedLabel = tenant?.bedLabel ?: "",
+                isTenantActive = tenant?.isActive ?: false
+            )
+        }
+
+        val monthRentDetails = monthRecordsRaw.map(::toRentDetails).sortedWith(
+            compareBy<RentRecordWithDetails> {
+                when (it.rentStatus) {
+                    RentStatus.VERIFYING -> 0
+                    RentStatus.PENDING -> 1
+                    RentStatus.PARTIAL -> 2
+                    RentStatus.PAID -> 3
+                }
+            }.thenBy { it.roomNumber }.thenBy { it.tenantName }
+        )
+
+        val pendingVerificationAll = raw.rentRecords
+            .filter { RentStatus.fromName(it.status) == RentStatus.VERIFYING }
+            .map(::toRentDetails)
+            .sortedByDescending { it.record.submittedAtMillis ?: 0L }
+
+        val filteredRentRecords = monthRentDetails.filter { item ->
+            when (filters.rentFilter) {
+                RentFilter.ALL -> true
+                RentFilter.VERIFYING -> item.rentStatus == RentStatus.VERIFYING
+                RentFilter.PENDING -> item.rentStatus == RentStatus.PENDING
+                RentFilter.PARTIAL -> item.rentStatus == RentStatus.PARTIAL
+                RentFilter.PAID -> item.rentStatus == RentStatus.PAID
+            }
+        }
+
+        val filteredIssues = raw.issues.filter { issue ->
+            val st = IssueStatus.fromName(issue.status)
+            when (filters.issueFilter) {
+                IssueFilter.ACTIVE -> st != IssueStatus.RESOLVED
+                IssueFilter.OPEN -> st == IssueStatus.OPEN
+                IssueFilter.IN_PROGRESS -> st == IssueStatus.IN_PROGRESS
+                IssueFilter.RESOLVED -> st == IssueStatus.RESOLVED
+                IssueFilter.ALL -> true
+            }
+        }
+
+        val totalBeds = raw.rooms.sumOf { it.totalBeds }
+        val activeTenantsList = raw.tenants.filter { it.isActive }
+        val occupiedBeds = activeTenantsList.size.coerceAtMost(totalBeds)
+        val vacantBeds = (totalBeds - occupiedBeds).coerceAtLeast(0)
+
+        val billedIds = monthRecordsRaw.map { it.tenantId }.toSet()
+        val unbilledActiveCount = activeTenantsList.count { it.id !in billedIds }
+
+        val expectedRent = if (monthRecordsRaw.isNotEmpty()) {
+            monthRecordsRaw.sumOf { it.amountDue }
+        } else {
+            activeTenantsList.sumOf { it.monthlyRent }
+        }
+        val collectedRent = monthRecordsRaw.sumOf { it.amountPaid }
+        val pendingRent = (expectedRent - collectedRent).coerceAtLeast(0)
+        val pendingRentCount = monthRecordsRaw.count {
+            RentStatus.fromName(it.status) != RentStatus.PAID
+        }
+
+        val openIssuesCount = raw.issues.count { IssueStatus.fromName(it.status) != IssueStatus.RESOLVED }
+        val urgentIssuesCount = raw.issues.count {
+            IssueStatus.fromName(it.status) != IssueStatus.RESOLVED && it.priority == "URGENT"
+        }
+
+        val customerPortal = buildCustomerPortalState(
+            session = community.session,
+            tenants = raw.tenants,
+            roomById = roomById,
+            rentRecords = raw.rentRecords,
+            issues = raw.issues,
+            moveOutNotices = community.moveOutNotices,
+            currentBillingMonth = BillingMonthUtil.currentMonthKey()
+        )
+
+        PgUiState(
+            session = community.session,
+            authError = community.authError,
+            profile = raw.profile,
+            selectedBillingMonth = filters.billingMonth,
+            rooms = roomsWithOccupancy,
+            filteredRooms = filteredRooms,
+            availableFloors = availableFloors,
+            selectedFloor = effectiveFloor,
+            vacantOnly = filters.vacantOnly,
+            tenants = tenantsWithDetails,
+            filteredTenants = filteredTenants,
+            tenantSearchQuery = filters.tenantSearch,
+            showVacatedTenants = filters.showVacatedTenants,
+            allRentRecords = raw.rentRecords,
+            monthRentRecords = monthRentDetails,
+            filteredRentRecords = filteredRentRecords,
+            pendingVerificationRecords = pendingVerificationAll,
+            rentFilter = filters.rentFilter,
+            issues = raw.issues,
+            filteredIssues = filteredIssues,
+            issueFilter = filters.issueFilter,
+            moveOutNotices = community.moveOutNotices,
+            activeMoveOutNotices = activeMoveOuts,
+            summary = DashboardSummary(
+                totalRooms = raw.rooms.size,
+                totalBeds = totalBeds,
+                occupiedBeds = occupiedBeds,
+                vacantBeds = vacantBeds,
+                activeTenants = activeTenantsList.size,
+                expectedRent = expectedRent,
+                collectedRent = collectedRent,
+                pendingRent = pendingRent,
+                pendingRentCount = pendingRentCount,
+                pendingVerificationCount = pendingVerificationAll.size,
+                upcomingVacanciesCount = activeMoveOuts.size,
+                unbilledActiveTenantsCount = unbilledActiveCount,
+                openIssuesCount = openIssuesCount,
+                urgentIssuesCount = urgentIssuesCount
+            ),
+            customerPortal = customerPortal,
+            isLoaded = true
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = PgUiState()
+    )
+
+    private fun buildCustomerPortalState(
+        session: UserSessionEntity,
+        tenants: List<TenantEntity>,
+        roomById: Map<Long, RoomEntity>,
+        rentRecords: List<RentRecordEntity>,
+        issues: List<MaintenanceIssueEntity>,
+        moveOutNotices: List<MoveOutNoticeEntity>,
+        currentBillingMonth: String
+    ): CustomerPortalState {
+        if (session.userRole != UserRole.CUSTOMER || session.loggedInTenantId == null) {
+            return CustomerPortalState()
+        }
+        val tenant = tenants.firstOrNull { it.id == session.loggedInTenantId } ?: return CustomerPortalState()
+        val room = roomById[tenant.roomId]
+        val myRents = rentRecords
+            .filter { it.tenantId == tenant.id }
+            .sortedByDescending { it.billingMonth }
+        val currentMonthRent = myRents.firstOrNull { it.billingMonth == currentBillingMonth }
+        val myIssues = issues.filter { issue ->
+            issue.raisedByTenantId == tenant.id ||
+                (issue.raisedByTenantId == null && issue.roomId != null && issue.roomId == tenant.roomId)
+        }
+        val latestMoveOut = moveOutNotices
+            .filter { it.tenantId == tenant.id && it.moveOutStatus != MoveOutStatus.CANCELLED }
+            .maxByOrNull { it.noticeDateMillis }
+
+        val totalPaid = myRents.sumOf { it.amountPaid }
+        val billedPending = myRents.sumOf { (it.amountDue - it.amountPaid).coerceAtLeast(0) }
+        val pendingBalance = if (currentMonthRent == null && tenant.isActive) {
+            billedPending + tenant.monthlyRent
+        } else {
+            billedPending
+        }
+
+        return CustomerPortalState(
+            tenant = tenant,
+            room = room,
+            currentBillingMonth = currentBillingMonth,
+            currentMonthRent = currentMonthRent,
+            rentHistory = myRents,
+            myIssues = myIssues,
+            moveOutNotice = latestMoveOut,
+            totalPaidAllTime = totalPaid,
+            currentPendingBalance = pendingBalance
+        )
+    }
+
+    // Auth actions
+    fun clearAuthError() {
+        _authError.value = null
+    }
+
+    fun loginOwner(pin: String) {
+        viewModelScope.launch {
+            _authError.value = null
+            val ok = repository.loginOwner(pin)
+            if (!ok) {
+                _authError.value = "Incorrect Owner PIN. Default PIN is 1234 unless changed in Property Settings."
+            } else {
+                _snackbarMessages.tryEmit("Signed in as PG Owner")
+            }
+        }
+    }
+
+    fun loginCustomer(phone: String) {
+        viewModelScope.launch {
+            _authError.value = null
+            val result = repository.loginCustomerByPhone(phone)
+            result.onSuccess { tenant ->
+                _snackbarMessages.tryEmit("Welcome back, ${tenant.fullName.substringBefore(" ")}!")
+            }.onFailure { err ->
+                _authError.value = err.message ?: "Unable to find your resident profile."
+            }
+        }
+    }
+
+    fun loginDemoCustomer() {
+        viewModelScope.launch {
+            _authError.value = null
+            val demoTenant = repository.loginDemoCustomer(_selectedBillingMonth.value)
+            _snackbarMessages.tryEmit("Demo Customer: Signed in as ${demoTenant.fullName}")
+        }
+    }
+
+    fun logout() {
+        viewModelScope.launch {
+            _authError.value = null
+            repository.logout()
+            _snackbarMessages.tryEmit("Signed out")
+        }
+    }
+
+    // Customer actions
+    fun submitCustomerComplaint(
+        title: String,
+        category: IssueCategory,
+        priority: IssuePriority,
+        description: String
+    ) {
+        val currentTenant = uiState.value.customerPortal.tenant ?: return
+        val currentRoom = uiState.value.customerPortal.room
+        viewModelScope.launch {
+            repository.saveIssue(
+                MaintenanceIssueEntity(
+                    roomId = currentRoom?.id ?: currentTenant.roomId,
+                    roomNumberLabel = currentRoom?.let { "Room ${it.roomNumber}" } ?: "Resident Room",
+                    title = title.trim(),
+                    category = category.label,
+                    priority = priority.name,
+                    status = IssueStatus.OPEN.name,
+                    description = description.trim(),
+                    raisedByTenantId = currentTenant.id,
+                    raisedByName = currentTenant.fullName
+                )
+            )
+            _snackbarMessages.tryEmit("Complaint submitted to PG Owner")
+        }
+    }
+
+    fun submitCustomerRentPayment(
+        billingMonth: String,
+        paymentMode: PaymentMode,
+        referenceNote: String
+    ) {
+        val currentTenant = uiState.value.customerPortal.tenant ?: return
+        viewModelScope.launch {
+            repository.submitCustomerRentPayment(
+                tenant = currentTenant,
+                billingMonth = billingMonth,
+                paymentMode = paymentMode,
+                referenceNote = referenceNote
+            )
+            val label = BillingMonthUtil.formatMonthLabel(billingMonth)
+            _snackbarMessages.tryEmit("Payment submitted for $label — awaiting Owner verification")
+        }
+    }
+
+    fun submitCustomerMoveOutNotice(plannedVacateDateMillis: Long, reason: String) {
+        val portal = uiState.value.customerPortal
+        val tenant = portal.tenant ?: return
+        val roomNumber = portal.room?.roomNumber ?: "-"
+        viewModelScope.launch {
+            val result = repository.submitMoveOutNotice(
+                tenant = tenant,
+                roomNumber = roomNumber,
+                plannedVacateDateMillis = plannedVacateDateMillis,
+                reason = reason
+            )
+            result.onSuccess {
+                _snackbarMessages.tryEmit("Move-out notice submitted & timestamped")
+            }.onFailure { err ->
+                _snackbarMessages.tryEmit(err.message ?: "Unable to submit notice")
+            }
+        }
+    }
+
+    fun cancelMoveOutNotice(notice: MoveOutNoticeEntity) {
+        viewModelScope.launch {
+            repository.cancelMoveOutNotice(notice)
+            _snackbarMessages.tryEmit("Move-out notice cancelled")
+        }
+    }
+
+    // Owner verification & settlement actions
+    fun approveCustomerRentPayment(record: RentRecordEntity) {
+        viewModelScope.launch {
+            repository.approveCustomerRentPayment(record)
+            _snackbarMessages.tryEmit("Payment verified & receipt issued!")
+        }
+    }
+
+    fun rejectCustomerRentPayment(record: RentRecordEntity, reason: String) {
+        viewModelScope.launch {
+            repository.rejectCustomerRentPayment(record, reason)
+            _snackbarMessages.tryEmit("Payment flagged for resident to re-check")
+        }
+    }
+
+    fun updateRentBillBreakdown(
+        record: RentRecordEntity,
+        baseRent: Int,
+        electricityCharge: Int,
+        extraAdjustment: Int,
+        note: String
+    ) {
+        viewModelScope.launch {
+            repository.updateRentBillBreakdown(record, baseRent, electricityCharge, extraAdjustment, note)
+            _snackbarMessages.tryEmit("Bill updated with itemized charges")
+        }
+    }
+
+    fun approveMoveOutNotice(notice: MoveOutNoticeEntity) {
+        viewModelScope.launch {
+            repository.approveMoveOutNotice(notice)
+            _snackbarMessages.tryEmit("Move-out notice acknowledged")
+        }
+    }
+
+    fun settleMoveOutAndVacate(
+        notice: MoveOutNoticeEntity,
+        pendingRentDeducted: Int,
+        otherDeductions: Int,
+        deductionNote: String
+    ) {
+        viewModelScope.launch {
+            repository.settleMoveOutAndVacate(notice, pendingRentDeducted, otherDeductions, deductionNote)
+            _snackbarMessages.tryEmit("Deposit settled & ${notice.tenantName} checked out")
+        }
+    }
+
+    // Filter mutators
+    fun shiftBillingMonth(deltaMonths: Int) {
+        _selectedBillingMonth.value = BillingMonthUtil.shiftMonth(_selectedBillingMonth.value, deltaMonths)
+    }
+
+    fun setFloorFilter(floor: Int?) {
+        _selectedFloor.value = floor
+    }
+
+    fun toggleVacantOnly() {
+        _vacantOnly.value = !_vacantOnly.value
+    }
+
+    fun setTenantSearch(query: String) {
+        _tenantSearch.value = query
+    }
+
+    fun setShowVacatedTenants(showVacated: Boolean) {
+        _showVacatedTenants.value = showVacated
+    }
+
+    fun setRentFilter(filter: RentFilter) {
+        _rentFilter.value = filter
+    }
+
+    fun setIssueFilter(filter: IssueFilter) {
+        _issueFilter.value = filter
+    }
+
+    // Owner Mutations
+    fun saveProfile(profile: PgProfileEntity) {
+        viewModelScope.launch {
+            repository.saveProfile(profile)
+            _snackbarMessages.tryEmit("Property details saved")
+        }
+    }
+
+    fun saveRoom(room: RoomEntity) {
+        viewModelScope.launch {
+            val isNew = room.id == 0L
+            repository.saveRoom(room)
+            _snackbarMessages.tryEmit(if (isNew) "Room ${room.roomNumber} added" else "Room ${room.roomNumber} updated")
+        }
+    }
+
+    fun deleteRoom(roomWithOccupancy: RoomWithOccupancy) {
+        if (roomWithOccupancy.occupiedBeds > 0) {
+            _snackbarMessages.tryEmit("Vacate all tenants in Room ${roomWithOccupancy.room.roomNumber} before deleting")
+            return
+        }
+        viewModelScope.launch {
+            repository.deleteRoom(roomWithOccupancy.room)
+            _snackbarMessages.tryEmit("Room ${roomWithOccupancy.room.roomNumber} deleted")
+        }
+    }
+
+    fun saveTenant(tenant: TenantEntity, createRentForSelectedMonth: Boolean = true) {
+        viewModelScope.launch {
+            val isNew = tenant.id == 0L
+            val monthKey = if (createRentForSelectedMonth) _selectedBillingMonth.value else null
+            repository.saveTenant(tenant, autoCreateRentForMonth = monthKey)
+            _snackbarMessages.tryEmit(if (isNew) "${tenant.fullName} checked in" else "${tenant.fullName} updated")
+        }
+    }
+
+    fun vacateTenant(tenant: TenantEntity) {
+        viewModelScope.launch {
+            repository.vacateTenant(tenant)
+            _snackbarMessages.tryEmit("${tenant.fullName} marked as vacated")
+        }
+    }
+
+    fun reactivateTenant(tenant: TenantEntity, roomId: Long, bedLabel: String) {
+        viewModelScope.launch {
+            repository.reactivateTenant(tenant, roomId, bedLabel)
+            _snackbarMessages.tryEmit("${tenant.fullName} re-activated")
+        }
+    }
+
+    fun deleteTenant(tenant: TenantEntity) {
+        viewModelScope.launch {
+            repository.deleteTenant(tenant)
+            _snackbarMessages.tryEmit("${tenant.fullName} removed")
+        }
+    }
+
+    fun generateMonthlyRentDues() {
+        viewModelScope.launch {
+            val month = _selectedBillingMonth.value
+            val createdCount = repository.generateMonthlyRentDues(month)
+            val label = BillingMonthUtil.formatMonthLabel(month)
+            if (createdCount > 0) {
+                _snackbarMessages.tryEmit("Generated $createdCount rent bill${if (createdCount == 1) "" else "s"} for $label")
+            } else {
+                _snackbarMessages.tryEmit("All active tenants are already billed for $label")
+            }
+        }
+    }
+
+    fun recordRentPayment(
+        record: RentRecordEntity,
+        amountReceived: Int,
+        paymentMode: PaymentMode,
+        note: String
+    ) {
+        viewModelScope.launch {
+            repository.recordRentPayment(record, amountReceived, paymentMode, note)
+            _snackbarMessages.tryEmit("Payment updated")
+        }
+    }
+
+    fun markRentPaidInFull(record: RentRecordEntity, paymentMode: PaymentMode = PaymentMode.UPI) {
+        viewModelScope.launch {
+            repository.recordRentPayment(record, record.amountDue, paymentMode, record.note)
+            _snackbarMessages.tryEmit("Marked as paid in full")
+        }
+    }
+
+    fun recordQuickTenantRent(
+        tenant: TenantEntity,
+        amountReceived: Int,
+        paymentMode: PaymentMode,
+        note: String
+    ) {
+        viewModelScope.launch {
+            repository.createOrUpdateRentPaymentForTenant(
+                tenant = tenant,
+                billingMonth = _selectedBillingMonth.value,
+                amountReceived = amountReceived,
+                paymentMode = paymentMode,
+                note = note
+            )
+            _snackbarMessages.tryEmit("Rent recorded for ${tenant.fullName}")
+        }
+    }
+
+    fun deleteRentRecord(record: RentRecordEntity) {
+        viewModelScope.launch {
+            repository.deleteRentRecord(record)
+            _snackbarMessages.tryEmit("Rent record removed")
+        }
+    }
+
+    fun saveIssue(issue: MaintenanceIssueEntity) {
+        viewModelScope.launch {
+            val isNew = issue.id == 0L
+            repository.saveIssue(issue)
+            _snackbarMessages.tryEmit(if (isNew) "Issue logged" else "Issue updated")
+        }
+    }
+
+    fun updateIssueStatus(issue: MaintenanceIssueEntity, status: IssueStatus) {
+        viewModelScope.launch {
+            repository.updateIssueStatus(issue, status)
+            _snackbarMessages.tryEmit("Issue marked as ${status.label}")
+        }
+    }
+
+    fun deleteIssue(issue: MaintenanceIssueEntity) {
+        viewModelScope.launch {
+            repository.deleteIssue(issue)
+            _snackbarMessages.tryEmit("Issue deleted")
+        }
+    }
+
+    fun loadSamplePgData() {
+        viewModelScope.launch {
+            repository.loadSamplePgData(_selectedBillingMonth.value)
+            _snackbarMessages.tryEmit("Sample PG loaded — customize anytime")
+        }
+    }
+
+    private data class RawPgData(
+        val profile: PgProfileEntity,
+        val rooms: List<RoomEntity>,
+        val tenants: List<TenantEntity>,
+        val rentRecords: List<RentRecordEntity>,
+        val issues: List<MaintenanceIssueEntity>
+    )
+}
+
+class PgViewModelFactory(private val repository: PgRepository) : ViewModelProvider.Factory {
+    @Suppress("UNCHECKED_CAST")
+    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+        if (modelClass.isAssignableFrom(PgViewModel::class.java)) {
+            return PgViewModel(repository) as T
+        }
+        throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
+    }
+}

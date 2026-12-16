@@ -1,0 +1,605 @@
+package com.example.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.MeetingRoom
+import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.MeetingRoom
+import androidx.compose.material.icons.outlined.Payments
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
+import com.example.data.model.MoveOutNoticeEntity
+import com.example.data.model.RentRecordWithDetails
+import com.example.data.model.RoomEntity
+import com.example.data.model.TenantEntity
+import com.example.data.model.UserRole
+import com.example.ui.components.EditRentBillDialog
+import com.example.ui.components.IssueFormDialog
+import com.example.ui.components.PropertySettingsDialog
+import com.example.ui.components.RecordPaymentDialog
+import com.example.ui.components.RejectPaymentDialog
+import com.example.ui.components.RoomDetailSheet
+import com.example.ui.components.RoomFormDialog
+import com.example.ui.components.SettleMoveOutDialog
+import com.example.ui.components.TenantDetailSheet
+import com.example.ui.components.TenantFormDialog
+import com.example.ui.screens.IssuesScreen
+import com.example.ui.screens.LoginScreen
+import com.example.ui.screens.OverviewScreen
+import com.example.ui.screens.RentScreen
+import com.example.ui.screens.RoomsScreen
+import com.example.ui.screens.TenantsScreen
+import com.example.ui.viewmodel.PgUiState
+import com.example.ui.viewmodel.PgViewModel
+
+enum class NestPgDestination(
+    val labelRes: Int,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val tag: String
+) {
+    OVERVIEW(R.string.nav_overview, Icons.Filled.Dashboard, Icons.Outlined.Dashboard, "nav_overview"),
+    ROOMS(R.string.nav_rooms, Icons.Filled.MeetingRoom, Icons.Outlined.MeetingRoom, "nav_rooms"),
+    TENANTS(R.string.nav_tenants, Icons.Filled.Group, Icons.Outlined.Group, "nav_tenants"),
+    RENT(R.string.nav_rent, Icons.Filled.Payments, Icons.Outlined.Payments, "nav_rent"),
+    ISSUES(R.string.nav_issues, Icons.Filled.Build, Icons.Outlined.Build, "nav_issues")
+}
+
+@Composable
+fun NestPgApp(viewModel: PgViewModel) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(Unit) {
+        viewModel.snackbarMessages.collect { message ->
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    if (!uiState.isLoaded) {
+        Box(modifier = Modifier.fillMaxSize())
+        return
+    }
+
+    when (uiState.session.userRole) {
+        UserRole.NONE -> {
+            LoginScreen(
+                propertyName = uiState.profile.propertyName,
+                activeTenantCount = uiState.summary.activeTenants,
+                authError = uiState.authError,
+                onClearError = { viewModel.clearAuthError() },
+                onLoginOwner = { viewModel.loginOwner(it) },
+                onLoginCustomer = { viewModel.loginCustomer(it) },
+                onLoginDemoCustomer = { viewModel.loginDemoCustomer() }
+            )
+        }
+
+        UserRole.OWNER -> {
+            OwnerPortalShell(
+                uiState = uiState,
+                viewModel = viewModel,
+                snackbarHostState = snackbarHostState
+            )
+        }
+
+        UserRole.CUSTOMER -> {
+            CustomerPortalShell(
+                uiState = uiState,
+                viewModel = viewModel,
+                snackbarHostState = snackbarHostState
+            )
+        }
+    }
+}
+
+@Composable
+private fun OwnerPortalShell(
+    uiState: PgUiState,
+    viewModel: PgViewModel,
+    snackbarHostState: SnackbarHostState
+) {
+    var currentDestination by remember { mutableStateOf(NestPgDestination.OVERVIEW) }
+
+    // Dialog & Sheet states
+    var showPropertySettings by remember { mutableStateOf(false) }
+    var showRoomDialog by remember { mutableStateOf(false) }
+    var editingRoom by remember { mutableStateOf<RoomEntity?>(null) }
+
+    var showTenantDialog by remember { mutableStateOf(false) }
+    var preselectedRoomIdForTenant by remember { mutableStateOf<Long?>(null) }
+    var editingTenant by remember { mutableStateOf<TenantEntity?>(null) }
+
+    var showIssueDialog by remember { mutableStateOf(false) }
+
+    var selectedRoomIdForSheet by remember { mutableStateOf<Long?>(null) }
+    var selectedTenantIdForSheet by remember { mutableStateOf<Long?>(null) }
+    var paymentDialogRecord by remember { mutableStateOf<RentRecordWithDetails?>(null) }
+    var editingBillRecord by remember { mutableStateOf<RentRecordWithDetails?>(null) }
+    var rejectingPaymentRecord by remember { mutableStateOf<RentRecordWithDetails?>(null) }
+    var settlingMoveOutNotice by remember { mutableStateOf<MoveOutNoticeEntity?>(null) }
+    var quickPaymentTenant by remember { mutableStateOf<TenantEntity?>(null) }
+
+    // Return to Overview when pressing Back on any secondary tab
+    BackHandler(enabled = currentDestination != NestPgDestination.OVERVIEW) {
+        currentDestination = NestPgDestination.OVERVIEW
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useNavRail = maxWidth >= 600.dp
+
+        Scaffold(
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            contentWindowInsets = WindowInsets.safeDrawing,
+            bottomBar = {
+                if (!useNavRail) {
+                    NavigationBar(
+                        windowInsets = WindowInsets.navigationBars,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    ) {
+                        NestPgDestination.entries.forEach { dest ->
+                            val selected = currentDestination == dest
+                            val badgeCount = when (dest) {
+                                NestPgDestination.RENT -> uiState.summary.pendingRentCount
+                                NestPgDestination.ISSUES -> uiState.summary.openIssuesCount
+                                else -> 0
+                            }
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { currentDestination = dest },
+                                icon = {
+                                    BadgedBox(
+                                        badge = {
+                                            if (badgeCount > 0) {
+                                                Badge { Text(badgeCount.toString()) }
+                                            }
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                            contentDescription = stringResource(dest.labelRes)
+                                        )
+                                    }
+                                },
+                                label = { Text(stringResource(dest.labelRes), maxLines = 1) },
+                                modifier = Modifier.testTag(dest.tag)
+                            )
+                        }
+                    }
+                }
+            },
+            floatingActionButton = {
+                when (currentDestination) {
+                    NestPgDestination.ROOMS -> {
+                        ExtendedFloatingActionButton(
+                            onClick = {
+                                editingRoom = null
+                                showRoomDialog = true
+                            },
+                            icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                            text = { Text(stringResource(R.string.action_add_room)) },
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.testTag("fab_add_room")
+                        )
+                    }
+                    NestPgDestination.TENANTS -> {
+                        ExtendedFloatingActionButton(
+                            onClick = {
+                                editingTenant = null
+                                preselectedRoomIdForTenant = null
+                                showTenantDialog = true
+                            },
+                            icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                            text = { Text(stringResource(R.string.action_checkin_tenant)) },
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.testTag("fab_checkin_tenant")
+                        )
+                    }
+                    NestPgDestination.ISSUES -> {
+                        ExtendedFloatingActionButton(
+                            onClick = { showIssueDialog = true },
+                            icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                            text = { Text(stringResource(R.string.action_log_issue)) },
+                            containerColor = MaterialTheme.colorScheme.secondary,
+                            contentColor = MaterialTheme.colorScheme.onSecondary,
+                            modifier = Modifier.testTag("fab_log_issue")
+                        )
+                    }
+                    else -> Unit
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (useNavRail) {
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxHeight()
+                    ) {
+                        NestPgDestination.entries.forEach { dest ->
+                            val selected = currentDestination == dest
+                            val badgeCount = when (dest) {
+                                NestPgDestination.RENT -> uiState.summary.pendingRentCount
+                                NestPgDestination.ISSUES -> uiState.summary.openIssuesCount
+                                else -> 0
+                            }
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { currentDestination = dest },
+                                icon = {
+                                    BadgedBox(
+                                        badge = {
+                                            if (badgeCount > 0) {
+                                                Badge { Text(badgeCount.toString()) }
+                                            }
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                            contentDescription = stringResource(dest.labelRes)
+                                        )
+                                    }
+                                },
+                                label = { Text(stringResource(dest.labelRes)) },
+                                modifier = Modifier.testTag(dest.tag)
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    val contentModifier = Modifier
+                        .fillMaxHeight()
+                        .widthIn(max = 840.dp)
+
+                    when (currentDestination) {
+                        NestPgDestination.OVERVIEW -> {
+                            OverviewScreen(
+                                uiState = uiState,
+                                onOpenSettings = { showPropertySettings = true },
+                                onSignOut = { viewModel.logout() },
+                                onAddRoom = {
+                                    editingRoom = null
+                                    showRoomDialog = true
+                                },
+                                onCheckInTenant = {
+                                    editingTenant = null
+                                    preselectedRoomIdForTenant = null
+                                    showTenantDialog = true
+                                },
+                                onGenerateRent = { viewModel.generateMonthlyRentDues() },
+                                onLogIssue = { showIssueDialog = true },
+                                onLoadSampleData = { viewModel.loadSamplePgData() },
+                                onOpenRoomsTab = { currentDestination = NestPgDestination.ROOMS },
+                                onOpenRentTab = { currentDestination = NestPgDestination.RENT },
+                                onOpenIssuesTab = { currentDestination = NestPgDestination.ISSUES },
+                                onCollectRent = { paymentDialogRecord = it },
+                                onApprovePayment = { viewModel.approveCustomerRentPayment(it.record) },
+                                onRejectPayment = { rejectingPaymentRecord = it },
+                                onReviewMoveOutNotice = { settlingMoveOutNotice = it },
+                                onAdvanceIssue = { issue, next -> viewModel.updateIssueStatus(issue, next) },
+                                modifier = contentModifier
+                            )
+                        }
+
+                        NestPgDestination.ROOMS -> {
+                            RoomsScreen(
+                                uiState = uiState,
+                                onSelectFloor = { viewModel.setFloorFilter(it) },
+                                onToggleVacantOnly = { viewModel.toggleVacantOnly() },
+                                onAddRoom = {
+                                    editingRoom = null
+                                    showRoomDialog = true
+                                },
+                                onSelectRoom = { selectedRoomIdForSheet = it.room.id },
+                                onQuickCheckIn = { roomId ->
+                                    editingTenant = null
+                                    preselectedRoomIdForTenant = roomId
+                                    showTenantDialog = true
+                                },
+                                modifier = contentModifier
+                            )
+                        }
+
+                        NestPgDestination.TENANTS -> {
+                            TenantsScreen(
+                                uiState = uiState,
+                                onSearchChange = { viewModel.setTenantSearch(it) },
+                                onToggleVacated = { viewModel.setShowVacatedTenants(it) },
+                                onCheckInTenant = {
+                                    editingTenant = null
+                                    preselectedRoomIdForTenant = null
+                                    showTenantDialog = true
+                                },
+                                onSelectTenant = { selectedTenantIdForSheet = it.tenant.id },
+                                modifier = contentModifier
+                            )
+                        }
+
+                        NestPgDestination.RENT -> {
+                            RentScreen(
+                                uiState = uiState,
+                                onPreviousMonth = { viewModel.shiftBillingMonth(-1) },
+                                onNextMonth = { viewModel.shiftBillingMonth(1) },
+                                onGenerateDues = { viewModel.generateMonthlyRentDues() },
+                                onSelectFilter = { viewModel.setRentFilter(it) },
+                                onRecordPayment = { paymentDialogRecord = it },
+                                onQuickMarkPaid = { viewModel.markRentPaidInFull(it.record) },
+                                onApprovePayment = { viewModel.approveCustomerRentPayment(it.record) },
+                                onRejectPayment = { rejectingPaymentRecord = it },
+                                onEditBillCharges = { editingBillRecord = it },
+                                modifier = contentModifier
+                            )
+                        }
+
+                        NestPgDestination.ISSUES -> {
+                            IssuesScreen(
+                                uiState = uiState,
+                                onSelectFilter = { viewModel.setIssueFilter(it) },
+                                onAddIssue = { showIssueDialog = true },
+                                onUpdateStatus = { issue, next -> viewModel.updateIssueStatus(issue, next) },
+                                onDeleteIssue = { viewModel.deleteIssue(it) },
+                                modifier = contentModifier
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Room Detail Sheet
+    val activeRoomForSheet = uiState.rooms.firstOrNull { it.room.id == selectedRoomIdForSheet }
+    if (activeRoomForSheet != null) {
+        RoomDetailSheet(
+            roomWithOccupancy = activeRoomForSheet,
+            currencySymbol = uiState.profile.currencySymbol,
+            onDismiss = { selectedRoomIdForSheet = null },
+            onEditRoom = {
+                selectedRoomIdForSheet = null
+                editingRoom = activeRoomForSheet.room
+                showRoomDialog = true
+            },
+            onDeleteRoom = {
+                selectedRoomIdForSheet = null
+                viewModel.deleteRoom(activeRoomForSheet)
+            },
+            onCheckInToRoom = {
+                selectedRoomIdForSheet = null
+                editingTenant = null
+                preselectedRoomIdForTenant = activeRoomForSheet.room.id
+                showTenantDialog = true
+            },
+            onSelectTenant = { tenant ->
+                selectedRoomIdForSheet = null
+                selectedTenantIdForSheet = tenant.id
+            }
+        )
+    }
+
+    // Tenant Detail Sheet
+    val activeTenantForSheet = uiState.tenants.firstOrNull { it.tenant.id == selectedTenantIdForSheet }
+    if (activeTenantForSheet != null) {
+        val tenantRentHistory = uiState.allRentRecords
+            .filter { it.tenantId == activeTenantForSheet.tenant.id }
+            .sortedByDescending { it.billingMonth }
+
+        TenantDetailSheet(
+            tenantDetails = activeTenantForSheet,
+            rentHistory = tenantRentHistory,
+            currencySymbol = uiState.profile.currencySymbol,
+            onDismiss = { selectedTenantIdForSheet = null },
+            onRecordRent = {
+                selectedTenantIdForSheet = null
+                val monthRecord = uiState.monthRentRecords.firstOrNull { it.record.tenantId == activeTenantForSheet.tenant.id }
+                if (monthRecord != null) {
+                    paymentDialogRecord = monthRecord
+                } else {
+                    quickPaymentTenant = activeTenantForSheet.tenant
+                }
+            },
+            onEditTenant = {
+                selectedTenantIdForSheet = null
+                editingTenant = activeTenantForSheet.tenant
+                preselectedRoomIdForTenant = activeTenantForSheet.tenant.roomId
+                showTenantDialog = true
+            },
+            onVacateTenant = {
+                selectedTenantIdForSheet = null
+                viewModel.vacateTenant(activeTenantForSheet.tenant)
+            },
+            onDeleteTenant = {
+                selectedTenantIdForSheet = null
+                viewModel.deleteTenant(activeTenantForSheet.tenant)
+            }
+        )
+    }
+
+    // Dialogs
+    if (showPropertySettings) {
+        PropertySettingsDialog(
+            profile = uiState.profile,
+            onDismiss = { showPropertySettings = false },
+            onSave = {
+                showPropertySettings = false
+                viewModel.saveProfile(it)
+            }
+        )
+    }
+
+    if (showRoomDialog) {
+        RoomFormDialog(
+            initialRoom = editingRoom,
+            currencySymbol = uiState.profile.currencySymbol,
+            onDismiss = {
+                showRoomDialog = false
+                editingRoom = null
+            },
+            onSave = {
+                showRoomDialog = false
+                editingRoom = null
+                viewModel.saveRoom(it)
+            }
+        )
+    }
+
+    if (showTenantDialog) {
+        TenantFormDialog(
+            rooms = uiState.rooms,
+            preselectedRoomId = preselectedRoomIdForTenant,
+            initialTenant = editingTenant,
+            currencySymbol = uiState.profile.currencySymbol,
+            onDismiss = {
+                showTenantDialog = false
+                editingTenant = null
+                preselectedRoomIdForTenant = null
+            },
+            onSave = {
+                showTenantDialog = false
+                editingTenant = null
+                preselectedRoomIdForTenant = null
+                viewModel.saveTenant(it)
+            }
+        )
+    }
+
+    if (showIssueDialog) {
+        IssueFormDialog(
+            rooms = uiState.rooms,
+            onDismiss = { showIssueDialog = false },
+            onSave = {
+                showIssueDialog = false
+                viewModel.saveIssue(it)
+            }
+        )
+    }
+
+    paymentDialogRecord?.let { recordDetails ->
+        RecordPaymentDialog(
+            tenantName = recordDetails.tenantName,
+            roomNumber = recordDetails.roomNumber,
+            amountDue = recordDetails.record.amountDue,
+            currentAmountPaid = recordDetails.record.amountPaid,
+            initialModeLabel = recordDetails.record.paymentMode,
+            initialNote = recordDetails.record.note,
+            currencySymbol = uiState.profile.currencySymbol,
+            onDismiss = { paymentDialogRecord = null },
+            onConfirm = { amount, mode, note ->
+                viewModel.recordRentPayment(recordDetails.record, amount, mode, note)
+                paymentDialogRecord = null
+            }
+        )
+    }
+
+    quickPaymentTenant?.let { tenant ->
+        val roomNum = uiState.rooms.firstOrNull { it.room.id == tenant.roomId }?.room?.roomNumber ?: "-"
+        RecordPaymentDialog(
+            tenantName = tenant.fullName,
+            roomNumber = roomNum,
+            amountDue = tenant.monthlyRent,
+            currentAmountPaid = 0,
+            initialModeLabel = "",
+            initialNote = "",
+            currencySymbol = uiState.profile.currencySymbol,
+            onDismiss = { quickPaymentTenant = null },
+            onConfirm = { amount, mode, note ->
+                viewModel.recordQuickTenantRent(tenant, amount, mode, note)
+                quickPaymentTenant = null
+            }
+        )
+    }
+
+    editingBillRecord?.let { recordDetails ->
+        EditRentBillDialog(
+            recordDetails = recordDetails,
+            currencySymbol = uiState.profile.currencySymbol,
+            onDismiss = { editingBillRecord = null },
+            onSave = { baseRent, elec, adj, note ->
+                viewModel.updateRentBillBreakdown(recordDetails.record, baseRent, elec, adj, note)
+                editingBillRecord = null
+            }
+        )
+    }
+
+    rejectingPaymentRecord?.let { recordDetails ->
+        RejectPaymentDialog(
+            recordDetails = recordDetails,
+            onDismiss = { rejectingPaymentRecord = null },
+            onConfirmReject = { reason ->
+                viewModel.rejectCustomerRentPayment(recordDetails.record, reason)
+                rejectingPaymentRecord = null
+            }
+        )
+    }
+
+    settlingMoveOutNotice?.let { notice ->
+        val currentPending = uiState.allRentRecords
+            .filter { it.tenantId == notice.tenantId }
+            .sumOf { (it.amountDue - it.amountPaid).coerceAtLeast(0) }
+        SettleMoveOutDialog(
+            notice = notice,
+            currentPendingRent = currentPending,
+            currencySymbol = uiState.profile.currencySymbol,
+            onDismiss = { settlingMoveOutNotice = null },
+            onApproveOnly = {
+                viewModel.approveMoveOutNotice(notice)
+                settlingMoveOutNotice = null
+            },
+            onSettleAndVacate = { pendingDeducted, otherDeducted, note ->
+                viewModel.settleMoveOutAndVacate(notice, pendingDeducted, otherDeducted, note)
+                settlingMoveOutNotice = null
+            }
+        )
+    }
+}

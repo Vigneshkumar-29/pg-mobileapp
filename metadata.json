@@ -1,0 +1,6 @@
+{
+  "name": "NestPG",
+  "description": "Manage PG rooms, beds, tenants, monthly rent collection, and maintenance tickets.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

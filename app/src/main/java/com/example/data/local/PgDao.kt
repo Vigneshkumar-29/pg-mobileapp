@@ -1,0 +1,123 @@
+package com.example.data.local
+
+import androidx.room.Dao
+import androidx.room.Delete
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Update
+import com.example.data.model.MaintenanceIssueEntity
+import com.example.data.model.MoveOutNoticeEntity
+import com.example.data.model.PgProfileEntity
+import com.example.data.model.RentRecordEntity
+import com.example.data.model.RoomEntity
+import com.example.data.model.TenantEntity
+import com.example.data.model.UserSessionEntity
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface PgDao {
+
+    // User Session
+    @Query("SELECT * FROM user_session WHERE id = 1")
+    fun observeSession(): Flow<UserSessionEntity?>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSession(session: UserSessionEntity)
+
+    // PG Profile
+    @Query("SELECT * FROM pg_profile WHERE id = 1")
+    fun observeProfile(): Flow<PgProfileEntity?>
+
+    @Query("SELECT * FROM pg_profile WHERE id = 1")
+    suspend fun getProfileOnce(): PgProfileEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertProfile(profile: PgProfileEntity)
+
+    // Rooms
+    @Query("SELECT * FROM rooms ORDER BY floor ASC, roomNumber ASC")
+    fun observeAllRooms(): Flow<List<RoomEntity>>
+
+    @Query("SELECT * FROM rooms")
+    suspend fun getAllRoomsOnce(): List<RoomEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertRoom(room: RoomEntity): Long
+
+    @Update
+    suspend fun updateRoom(room: RoomEntity)
+
+    @Delete
+    suspend fun deleteRoom(room: RoomEntity)
+
+    // Tenants
+    @Query("SELECT * FROM tenants ORDER BY isActive DESC, fullName ASC")
+    fun observeAllTenants(): Flow<List<TenantEntity>>
+
+    @Query("SELECT * FROM tenants WHERE isActive = 1")
+    suspend fun getActiveTenantsOnce(): List<TenantEntity>
+
+    @Query("SELECT * FROM tenants WHERE id = :tenantId LIMIT 1")
+    suspend fun getTenantById(tenantId: Long): TenantEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTenant(tenant: TenantEntity): Long
+
+    @Update
+    suspend fun updateTenant(tenant: TenantEntity)
+
+    @Delete
+    suspend fun deleteTenant(tenant: TenantEntity)
+
+    // Rent Records
+    @Query("SELECT * FROM rent_records ORDER BY billingMonth DESC, id DESC")
+    fun observeAllRentRecords(): Flow<List<RentRecordEntity>>
+
+    @Query("SELECT * FROM rent_records WHERE billingMonth = :billingMonth")
+    suspend fun getRentRecordsForMonthOnce(billingMonth: String): List<RentRecordEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertRentRecord(record: RentRecordEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertRentRecords(records: List<RentRecordEntity>)
+
+    @Update
+    suspend fun updateRentRecord(record: RentRecordEntity)
+
+    @Delete
+    suspend fun deleteRentRecord(record: RentRecordEntity)
+
+    @Query("DELETE FROM rent_records WHERE tenantId = :tenantId")
+    suspend fun deleteRentRecordsForTenant(tenantId: Long)
+
+    // Maintenance Issues
+    @Query("SELECT * FROM maintenance_issues ORDER BY CASE status WHEN 'OPEN' THEN 0 WHEN 'IN_PROGRESS' THEN 1 ELSE 2 END, CASE priority WHEN 'URGENT' THEN 0 WHEN 'MEDIUM' THEN 1 ELSE 2 END, createdAtMillis DESC")
+    fun observeAllIssues(): Flow<List<MaintenanceIssueEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertIssue(issue: MaintenanceIssueEntity): Long
+
+    @Update
+    suspend fun updateIssue(issue: MaintenanceIssueEntity)
+
+    @Delete
+    suspend fun deleteIssue(issue: MaintenanceIssueEntity)
+
+    // Move-Out Notices & Deposit Settlement
+    @Query("SELECT * FROM move_out_notices ORDER BY CASE status WHEN 'REQUESTED' THEN 0 WHEN 'APPROVED' THEN 1 WHEN 'SETTLED' THEN 2 ELSE 3 END, plannedVacateDateMillis ASC")
+    fun observeAllMoveOutNotices(): Flow<List<MoveOutNoticeEntity>>
+
+    @Query("SELECT * FROM move_out_notices WHERE tenantId = :tenantId AND status IN ('REQUESTED', 'APPROVED') LIMIT 1")
+    suspend fun getActiveMoveOutNoticeForTenant(tenantId: Long): MoveOutNoticeEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMoveOutNotice(notice: MoveOutNoticeEntity): Long
+
+    @Update
+    suspend fun updateMoveOutNotice(notice: MoveOutNoticeEntity)
+
+    @Query("SELECT * FROM rent_records WHERE tenantId = :tenantId")
+    suspend fun getRentRecordsForTenantOnce(tenantId: Long): List<RentRecordEntity>
+}
