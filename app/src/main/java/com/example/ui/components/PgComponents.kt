@@ -4,7 +4,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,9 +22,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Bed
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.SettingsBrightness
 import androidx.compose.material.icons.outlined.Bed
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -56,7 +59,9 @@ import com.example.data.model.IssueStatus
 import com.example.data.model.MoveOutStatus
 import com.example.data.model.RentStatus
 import com.example.data.model.TenantEntity
+import com.example.data.model.ThemeMode
 import com.example.ui.theme.DmMonoFontFamily
+import com.example.ui.theme.LocalNestPgDarkTheme
 import com.example.ui.theme.StatusDueContainerDark
 import com.example.ui.theme.StatusDueContainerLight
 import com.example.ui.theme.StatusDueRed
@@ -96,7 +101,7 @@ fun StatusPill(
 
 @Composable
 fun RentStatusBadge(status: RentStatus, modifier: Modifier = Modifier) {
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalNestPgDarkTheme.current
     val (bg, fg) = when (status) {
         RentStatus.PAID -> Pair(
             if (isDark) StatusPaidContainerDark else StatusPaidContainerLight,
@@ -119,8 +124,21 @@ fun RentStatusBadge(status: RentStatus, modifier: Modifier = Modifier) {
 }
 
 @Composable
+fun OverdueBadge(overdueDays: Int, modifier: Modifier = Modifier) {
+    val isDark = LocalNestPgDarkTheme.current
+    val bg = if (isDark) StatusDueContainerDark else StatusDueContainerLight
+    val fg = if (isDark) Color(0xFFFF9B94) else StatusDueRed
+    StatusPill(
+        text = "${overdueDays}d overdue",
+        containerColor = bg,
+        contentColor = fg,
+        modifier = modifier
+    )
+}
+
+@Composable
 fun MoveOutStatusBadge(status: MoveOutStatus, modifier: Modifier = Modifier) {
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalNestPgDarkTheme.current
     val (bg, fg) = when (status) {
         MoveOutStatus.REQUESTED -> Pair(
             if (isDark) StatusPartialContainerDark else StatusPartialContainerLight,
@@ -144,7 +162,7 @@ fun MoveOutStatusBadge(status: MoveOutStatus, modifier: Modifier = Modifier) {
 
 @Composable
 fun IssueStatusBadge(status: IssueStatus, modifier: Modifier = Modifier) {
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalNestPgDarkTheme.current
     val (bg, fg) = when (status) {
         IssueStatus.OPEN -> Pair(
             if (isDark) StatusDueContainerDark else StatusDueContainerLight,
@@ -164,7 +182,7 @@ fun IssueStatusBadge(status: IssueStatus, modifier: Modifier = Modifier) {
 
 @Composable
 fun PriorityBadge(priority: IssuePriority, modifier: Modifier = Modifier) {
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalNestPgDarkTheme.current
     val (bg, fg) = when (priority) {
         IssuePriority.URGENT -> Pair(
             if (isDark) StatusDueContainerDark else StatusDueContainerLight,
@@ -472,6 +490,66 @@ fun EmptyStateCard(
                             Text(secondaryActionLabel)
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ThemeModeSelector(
+    selectedMode: ThemeMode,
+    onSelectMode: (ThemeMode) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(20.dp),
+        tonalElevation = 1.dp,
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stringResource(R.string.appearance_title),
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Applies immediately across Owner and Resident views",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                ThemeMode.entries.forEach { mode ->
+                    val icon = when (mode) {
+                        ThemeMode.SYSTEM -> Icons.Filled.SettingsBrightness
+                        ThemeMode.LIGHT -> Icons.Filled.LightMode
+                        ThemeMode.DARK -> Icons.Filled.DarkMode
+                    }
+                    FilterChip(
+                        selected = selectedMode == mode,
+                        onClick = { onSelectMode(mode) },
+                        label = { Text(mode.label) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        modifier = Modifier.testTag("theme_mode_${mode.name.lowercase()}")
+                    )
                 }
             }
         }

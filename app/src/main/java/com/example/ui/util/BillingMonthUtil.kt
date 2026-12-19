@@ -89,4 +89,50 @@ object BillingMonthUtil {
             else -> 1
         }
     }
+
+    /**
+     * Returns how many calendar days past the billing month's rentDueDay today is.
+     * Returns 0 if today is on or before the due date.
+     */
+    fun daysOverdue(billingMonth: String, rentDueDay: Int): Int {
+        val parts = billingMonth.split("-")
+        val year = parts.getOrNull(0)?.toIntOrNull() ?: return 0
+        val month = parts.getOrNull(1)?.toIntOrNull() ?: return 0
+
+        val today = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val dueCal = Calendar.getInstance().apply {
+            set(Calendar.YEAR, year)
+            set(Calendar.MONTH, (month - 1).coerceIn(0, 11))
+            val maxDay = getActualMaximum(Calendar.DAY_OF_MONTH)
+            set(Calendar.DAY_OF_MONTH, rentDueDay.coerceIn(1, maxDay))
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val diffMillis = today.timeInMillis - dueCal.timeInMillis
+        if (diffMillis <= 0L) return 0
+        return (diffMillis / 86_400_000L).toInt()
+    }
+
+    fun computeSuggestedLateFee(
+        daysOverdue: Int,
+        enabled: Boolean,
+        graceDays: Int,
+        feeType: com.example.data.model.LateFeeType,
+        feeAmount: Int
+    ): Int {
+        if (!enabled || feeAmount <= 0) return 0
+        val chargeableDays = daysOverdue - graceDays.coerceAtLeast(0)
+        if (chargeableDays <= 0) return 0
+        return when (feeType) {
+            com.example.data.model.LateFeeType.FLAT -> feeAmount
+            com.example.data.model.LateFeeType.PER_DAY -> chargeableDays * feeAmount
+        }
+    }
 }

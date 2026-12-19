@@ -53,6 +53,7 @@ import com.example.data.model.RentRecordWithDetails
 import com.example.data.model.RentStatus
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.MonthSelectorBar
+import com.example.ui.components.OverdueBadge
 import com.example.ui.components.RentStatusBadge
 import com.example.ui.theme.DmMonoFontFamily
 import com.example.ui.util.BillingMonthUtil
@@ -72,6 +73,8 @@ fun RentScreen(
     onApprovePayment: (RentRecordWithDetails) -> Unit,
     onRejectPayment: (RentRecordWithDetails) -> Unit,
     onEditBillCharges: (RentRecordWithDetails) -> Unit,
+    onApplyLateFees: () -> Unit,
+    onWaiveLateFee: (RentRecordWithDetails) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -202,15 +205,96 @@ fun RentScreen(
             }
         }
 
+        // Overdue & Late Fee Automation Banner
+        val overdueInMonth = uiState.monthRentRecords.filter { it.isOverdue }
+        if (overdueInMonth.isNotEmpty()) {
+            item {
+                val overdueTotal = overdueInMonth.sumOf { it.balanceDue }
+                val unappliedCount = overdueInMonth.count { it.pendingLateFeeDelta > 0 }
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f),
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("rent_overdue_banner")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${overdueInMonth.size} Overdue · ${BillingMonthUtil.formatCurrency(overdueTotal, currency)}",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                Text(
+                                    text = if (uiState.profile.lateFeeEnabled && unappliedCount > 0) {
+                                        "$unappliedCount bill${if (unappliedCount == 1) "" else "s"} past ${uiState.profile.lateFeeGraceDays}-day grace period"
+                                    } else {
+                                        "Send a reminder with UPI ID and due amount"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    ShareReceiptUtil.shareBulkOverdueReminders(
+                                        context = context,
+                                        profile = uiState.profile,
+                                        overdueRecords = overdueInMonth
+                                    )
+                                },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("rent_remind_all_overdue_button")
+                            ) {
+                                Icon(Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("Remind All", style = MaterialTheme.typography.labelMedium)
+                            }
+                            if (uiState.profile.lateFeeEnabled && unappliedCount > 0) {
+                                FilledTonalButton(
+                                    onClick = onApplyLateFees,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("rent_apply_late_fees_button")
+                                ) {
+                                    Text("Apply Late Fees ($unappliedCount)", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Filter Chips
         item {
             val verifyingInMonth = uiState.monthRentRecords.count { it.rentStatus == RentStatus.VERIFYING }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(RentFilter.entries) { filter ->
-                    val chipLabel = if (filter == RentFilter.VERIFYING && verifyingInMonth > 0) {
-                        "${filter.label} ($verifyingInMonth)"
-                    } else {
-                        filter.label
+                    val chipLabel = when {
+                        filter == RentFilter.OVERDUE && overdueInMonth.isNotEmpty() ->
+                            "${filter.label} (${overdueInMonth.size})"
+                        filter == RentFilter.VERIFYING && verifyingInMonth > 0 ->
+                            "${filter.label} ($verifyingInMonth)"
+                        else -> filter.label
                     }
                     FilterChip(
                         selected = uiState.rentFilter == filter,
@@ -254,6 +338,7 @@ fun RentScreen(
                     onApprovePayment = { onApprovePayment(item) },
                     onRejectPayment = { onRejectPayment(item) },
                     onEditBillCharges = { onEditBillCharges(item) },
+                    onWaiveLateFee = { onWaiveLateFee(item) },
                     onShareReceipt = {
                         ShareReceiptUtil.shareRentReceipt(
                             context = context,
@@ -289,6 +374,7 @@ private fun RentInvoiceCard(
     onApprovePayment: () -> Unit,
     onRejectPayment: () -> Unit,
     onEditBillCharges: () -> Unit,
+    onWaiveLateFee: () -> Unit,
     onShareReceipt: () -> Unit,
     onShareReminder: () -> Unit
 ) {
@@ -331,7 +417,15 @@ private fun RentInvoiceCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                RentStatusBadge(item.rentStatus)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (item.isOverdue) {
+                        OverdueBadge(item.overdueDays)
+                    }
+                    RentStatusBadge(item.rentStatus)
+                }
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -348,6 +442,9 @@ private fun RentInvoiceCard(
                         add("Base ${BillingMonthUtil.formatCurrency(record.effectiveBaseRent, currencySymbol)}")
                         if (record.electricityCharge != 0) {
                             add("Elec +${BillingMonthUtil.formatCurrency(record.electricityCharge, currencySymbol)}")
+                        }
+                        if (record.lateFeeApplied > 0) {
+                            add("Late +${BillingMonthUtil.formatCurrency(record.lateFeeApplied, currencySymbol)}")
                         }
                         if (record.extraAdjustment != 0) {
                             val sign = if (record.extraAdjustment > 0) "+" else "-"
@@ -472,6 +569,26 @@ private fun RentInvoiceCard(
                                 modifier = Modifier.size(16.dp)
                             )
                         }
+                    }
+                }
+            }
+
+            if (record.lateFeeApplied > 0 && item.rentStatus != RentStatus.PAID) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Late fee applied: ${BillingMonthUtil.formatCurrency(record.lateFeeApplied, currencySymbol)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    androidx.compose.material3.TextButton(
+                        onClick = onWaiveLateFee,
+                        modifier = Modifier.testTag("rent_waive_late_fee_${record.id}")
+                    ) {
+                        Text("Waive Fee", style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }

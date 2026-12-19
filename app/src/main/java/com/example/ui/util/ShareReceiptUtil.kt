@@ -31,6 +31,9 @@ object ShareReceiptUtil {
             if (record.electricityCharge != 0) {
                 appendLine("Electricity / Utility: ${BillingMonthUtil.formatCurrency(record.electricityCharge, currency)}")
             }
+            if (record.lateFeeApplied > 0) {
+                appendLine("Late Fee: +${BillingMonthUtil.formatCurrency(record.lateFeeApplied, currency)}")
+            }
             if (record.extraAdjustment != 0) {
                 val sign = if (record.extraAdjustment > 0) "+" else "-"
                 appendLine("Adjustments: $sign${BillingMonthUtil.formatCurrency(kotlin.math.abs(record.extraAdjustment), currency)}")
@@ -62,34 +65,88 @@ object ShareReceiptUtil {
         val currency = profile.currencySymbol
         val monthLabel = BillingMonthUtil.formatMonthLabel(details.record.billingMonth)
         val balance = BillingMonthUtil.formatCurrency(details.balanceDue, currency)
+        val isOverdue = details.isOverdue
 
         val reminderText = buildString {
             appendLine("Hi ${details.tenantName.substringBefore(" ")},")
             appendLine()
-            appendLine("Friendly reminder for your $monthLabel PG rent at ${profile.propertyName} (Room ${details.roomNumber}).")
+            if (isOverdue) {
+                appendLine("URGENT REMINDER: Your $monthLabel PG rent at ${profile.propertyName} (Room ${details.roomNumber}) is overdue by ${details.overdueDays} day${if (details.overdueDays == 1) "" else "s"}.")
+            } else {
+                appendLine("Friendly reminder for your $monthLabel PG rent at ${profile.propertyName} (Room ${details.roomNumber}).")
+            }
             if (details.record.hasVariableCharges) {
                 appendLine("• Base Rent: ${BillingMonthUtil.formatCurrency(details.record.effectiveBaseRent, currency)}")
                 if (details.record.electricityCharge != 0) {
                     appendLine("• Electricity / Utility: ${BillingMonthUtil.formatCurrency(details.record.electricityCharge, currency)}")
+                }
+                if (details.record.lateFeeApplied > 0) {
+                    appendLine("• Late Fee Applied: +${BillingMonthUtil.formatCurrency(details.record.lateFeeApplied, currency)}")
                 }
                 if (details.record.extraAdjustment != 0) {
                     val sign = if (details.record.extraAdjustment > 0) "+" else "-"
                     appendLine("• Adjustments: $sign${BillingMonthUtil.formatCurrency(kotlin.math.abs(details.record.extraAdjustment), currency)}")
                 }
             }
-            appendLine("Amount Due: $balance (Due by day ${profile.rentDueDay})")
+            appendLine("Amount Due: $balance (Due day: ${profile.rentDueDay})")
+            if (isOverdue && profile.lateFeeEnabled && details.pendingLateFeeDelta > 0) {
+                appendLine("Note: A late fee of ${BillingMonthUtil.formatCurrency(details.pendingLateFeeDelta, currency)} applies after the ${profile.lateFeeGraceDays}-day grace period.")
+            } else if (!isOverdue && profile.lateFeeEnabled && profile.lateFeeAmount > 0) {
+                val ruleLabel = if (profile.lateFeeRuleType == com.example.data.model.LateFeeType.PER_DAY) {
+                    "${BillingMonthUtil.formatCurrency(profile.lateFeeAmount, currency)}/day"
+                } else {
+                    "${BillingMonthUtil.formatCurrency(profile.lateFeeAmount, currency)} flat"
+                }
+                appendLine("Note: Late fee ($ruleLabel) applies after ${profile.lateFeeGraceDays} grace day${if (profile.lateFeeGraceDays == 1) "" else "s"}.")
+            }
             if (profile.upiId.isNotBlank()) {
                 appendLine("UPI ID: ${profile.upiId}")
             }
             appendLine()
-            append("Please submit your payment in NestPG with the UTR reference so we can issue your verified receipt. Thank you!")
+            append("Please pay and submit your UTR reference in NestPG so we can verify and issue your receipt. Thank you!")
         }
 
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "PG Rent Reminder - $monthLabel")
+            putExtra(
+                Intent.EXTRA_SUBJECT,
+                if (isOverdue) "Overdue PG Rent Reminder - $monthLabel" else "PG Rent Reminder - $monthLabel"
+            )
             putExtra(Intent.EXTRA_TEXT, reminderText)
         }
         context.startActivity(Intent.createChooser(shareIntent, "Send Rent Reminder"))
+    }
+
+    fun shareBulkOverdueReminders(
+        context: Context,
+        profile: PgProfileEntity,
+        overdueRecords: List<RentRecordWithDetails>
+    ) {
+        if (overdueRecords.isEmpty()) return
+        val currency = profile.currencySymbol
+        val totalDue = overdueRecords.sumOf { it.balanceDue }
+        val text = buildString {
+            appendLine("${profile.propertyName} — Overdue Rent Reminder")
+            appendLine("--------------------------------")
+            overdueRecords.forEachIndexed { index, item ->
+                val monthLabel = BillingMonthUtil.formatMonthLabel(item.record.billingMonth)
+                append("${index + 1}. ${item.tenantName} (Room ${item.roomNumber}) — ")
+                append("${BillingMonthUtil.formatCurrency(item.balanceDue, currency)} ")
+                appendLine("(${item.overdueDays}d overdue · $monthLabel)")
+            }
+            appendLine("--------------------------------")
+            appendLine("Total Overdue: ${BillingMonthUtil.formatCurrency(totalDue, currency)}")
+            if (profile.upiId.isNotBlank()) {
+                appendLine("Pay via UPI: ${profile.upiId}")
+            }
+            append("Kindly clear pending rent at the earliest and share your UTR reference in NestPG.")
+        }
+
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "Overdue Rent Summary - ${profile.propertyName}")
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        context.startActivity(Intent.createChooser(shareIntent, "Share Overdue Reminders"))
     }
 }

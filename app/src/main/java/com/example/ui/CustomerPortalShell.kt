@@ -16,9 +16,11 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bed
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.outlined.Bed
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Payments
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -48,6 +50,7 @@ import com.example.ui.components.CustomerComplaintDialog
 import com.example.ui.components.CustomerPayRentDialog
 import com.example.ui.components.SubmitMoveOutDialog
 import com.example.ui.screens.CustomerComplaintsScreen
+import com.example.ui.screens.CustomerProfileScreen
 import com.example.ui.screens.CustomerRentScreen
 import com.example.ui.screens.CustomerStayScreen
 import com.example.ui.util.BillingMonthUtil
@@ -60,7 +63,8 @@ private data class PayRentTarget(
     val amountPayableNow: Int,
     val baseRent: Int,
     val electricityCharge: Int,
-    val extraAdjustment: Int
+    val extraAdjustment: Int,
+    val lateFeeApplied: Int
 )
 
 enum class CustomerDestination(
@@ -71,7 +75,8 @@ enum class CustomerDestination(
 ) {
     STAY(R.string.cnav_stay, Icons.Filled.Bed, Icons.Outlined.Bed, "cnav_stay"),
     RENT(R.string.cnav_rent, Icons.Filled.Payments, Icons.Outlined.Payments, "cnav_rent"),
-    COMPLAINTS(R.string.cnav_complaints, Icons.Filled.Build, Icons.Outlined.Build, "cnav_complaints")
+    COMPLAINTS(R.string.cnav_complaints, Icons.Filled.Build, Icons.Outlined.Build, "cnav_complaints"),
+    PROFILE(R.string.cnav_profile, Icons.Filled.Person, Icons.Outlined.Person, "cnav_profile")
 }
 
 @Composable
@@ -212,7 +217,8 @@ fun CustomerPortalShell(
                                         amountPayableNow = portal.currentMonthBalance,
                                         baseRent = curRent?.effectiveBaseRent ?: portal.currentMonthAmountDue,
                                         electricityCharge = curRent?.electricityCharge ?: 0,
-                                        extraAdjustment = curRent?.extraAdjustment ?: 0
+                                        extraAdjustment = curRent?.extraAdjustment ?: 0,
+                                        lateFeeApplied = curRent?.lateFeeApplied ?: 0
                                     )
                                 },
                                 onSubmitMoveOut = { showMoveOutDialog = true },
@@ -225,14 +231,15 @@ fun CustomerPortalShell(
                         CustomerDestination.RENT -> {
                             CustomerRentScreen(
                                 uiState = uiState,
-                                onPayForMonth = { month, monthlyRent, balanceDue, baseRent, elec, adj ->
+                                onPayForMonth = { month, monthlyRent, balanceDue, baseRent, elec, adj, lateFee ->
                                     payRentTarget = PayRentTarget(
                                         billingMonth = month,
                                         ownerSetMonthlyRent = monthlyRent,
                                         amountPayableNow = balanceDue,
                                         baseRent = baseRent,
                                         electricityCharge = elec,
-                                        extraAdjustment = adj
+                                        extraAdjustment = adj,
+                                        lateFeeApplied = lateFee
                                     )
                                 },
                                 modifier = contentModifier
@@ -243,6 +250,18 @@ fun CustomerPortalShell(
                             CustomerComplaintsScreen(
                                 uiState = uiState,
                                 onRaiseComplaint = { showComplaintDialog = true },
+                                modifier = contentModifier
+                            )
+                        }
+
+                        CustomerDestination.PROFILE -> {
+                            CustomerProfileScreen(
+                                uiState = uiState,
+                                onSavePersonalInfo = { emergency, notes ->
+                                    viewModel.updateCustomerPersonalInfo(emergency, notes)
+                                },
+                                onSelectThemeMode = { viewModel.updateThemeMode(it) },
+                                onSignOut = { viewModel.logout() },
                                 modifier = contentModifier
                             )
                         }
@@ -282,6 +301,7 @@ fun CustomerPortalShell(
             baseRent = target.baseRent,
             electricityCharge = target.electricityCharge,
             extraAdjustment = target.extraAdjustment,
+            lateFeeApplied = target.lateFeeApplied,
             onDismiss = { payRentTarget = null },
             onConfirmPayment = { mode, refNote ->
                 viewModel.submitCustomerRentPayment(target.billingMonth, mode, refNote)

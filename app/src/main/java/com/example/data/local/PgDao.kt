@@ -67,6 +67,12 @@ interface PgDao {
     @Update
     suspend fun updateTenant(tenant: TenantEntity)
 
+    @Query("UPDATE tenants SET emergencyContact = :emergencyContact, notes = :notes WHERE id = :tenantId")
+    suspend fun updateTenantSafeContact(tenantId: Long, emergencyContact: String, notes: String)
+
+    @Query("UPDATE pg_profile SET themeMode = :themeMode WHERE id = 1")
+    suspend fun updateThemeMode(themeMode: String)
+
     @Delete
     suspend fun deleteTenant(tenant: TenantEntity)
 
@@ -120,4 +126,66 @@ interface PgDao {
 
     @Query("SELECT * FROM rent_records WHERE tenantId = :tenantId")
     suspend fun getRentRecordsForTenantOnce(tenantId: Long): List<RentRecordEntity>
+
+    // Backup / Restore helpers
+    @Query("SELECT * FROM tenants")
+    suspend fun getAllTenantsOnce(): List<TenantEntity>
+
+    @Query("SELECT * FROM rent_records")
+    suspend fun getAllRentRecordsOnce(): List<RentRecordEntity>
+
+    @Query("SELECT * FROM move_out_notices")
+    suspend fun getAllMoveOutNoticesOnce(): List<MoveOutNoticeEntity>
+
+    @Query("SELECT * FROM maintenance_issues")
+    suspend fun getAllIssuesOnce(): List<MaintenanceIssueEntity>
+
+    @Query("DELETE FROM maintenance_issues")
+    suspend fun clearIssues()
+
+    @Query("DELETE FROM move_out_notices")
+    suspend fun clearMoveOutNotices()
+
+    @Query("DELETE FROM rent_records")
+    suspend fun clearRentRecords()
+
+    @Query("DELETE FROM tenants")
+    suspend fun clearTenants()
+
+    @Query("DELETE FROM rooms")
+    suspend fun clearRooms()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertRooms(rooms: List<RoomEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTenants(tenants: List<TenantEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMoveOutNotices(notices: List<MoveOutNoticeEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertIssues(issues: List<MaintenanceIssueEntity>)
+
+    @androidx.room.Transaction
+    suspend fun replaceAllData(
+        profile: PgProfileEntity,
+        rooms: List<RoomEntity>,
+        tenants: List<TenantEntity>,
+        rentRecords: List<RentRecordEntity>,
+        moveOutNotices: List<MoveOutNoticeEntity>,
+        issues: List<MaintenanceIssueEntity>
+    ) {
+        clearIssues()
+        clearMoveOutNotices()
+        clearRentRecords()
+        clearTenants()
+        clearRooms()
+        upsertProfile(profile)
+        if (rooms.isNotEmpty()) insertRooms(rooms)
+        if (tenants.isNotEmpty()) insertTenants(tenants)
+        if (rentRecords.isNotEmpty()) insertRentRecords(rentRecords)
+        if (moveOutNotices.isNotEmpty()) insertMoveOutNotices(moveOutNotices)
+        if (issues.isNotEmpty()) insertIssues(issues)
+    }
 }

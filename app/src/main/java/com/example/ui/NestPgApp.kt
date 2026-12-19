@@ -1,6 +1,8 @@
 package com.example.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -41,15 +43,19 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.backup.PgBackupBundle
+import com.example.data.backup.PgBackupManager
 import com.example.data.model.MoveOutNoticeEntity
 import com.example.data.model.RentRecordWithDetails
 import com.example.data.model.RoomEntity
@@ -57,9 +63,9 @@ import com.example.data.model.TenantEntity
 import com.example.data.model.UserRole
 import com.example.ui.components.EditRentBillDialog
 import com.example.ui.components.IssueFormDialog
-import com.example.ui.components.PropertySettingsDialog
 import com.example.ui.components.RecordPaymentDialog
 import com.example.ui.components.RejectPaymentDialog
+import com.example.ui.components.RestoreBackupConfirmDialog
 import com.example.ui.components.RoomDetailSheet
 import com.example.ui.components.RoomFormDialog
 import com.example.ui.components.SettleMoveOutDialog
@@ -68,11 +74,18 @@ import com.example.ui.components.TenantFormDialog
 import com.example.ui.screens.IssuesScreen
 import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.OverviewScreen
+import com.example.ui.screens.OwnerProfileSettingsScreen
 import com.example.ui.screens.RentScreen
 import com.example.ui.screens.RoomsScreen
 import com.example.ui.screens.TenantsScreen
 import com.example.ui.viewmodel.PgUiState
 import com.example.ui.viewmodel.PgViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 enum class NestPgDestination(
     val labelRes: Int,
@@ -140,10 +153,13 @@ private fun OwnerPortalShell(
     viewModel: PgViewModel,
     snackbarHostState: SnackbarHostState
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var currentDestination by remember { mutableStateOf(NestPgDestination.OVERVIEW) }
 
     // Dialog & Sheet states
     var showPropertySettings by remember { mutableStateOf(false) }
+    var pendingRestoreBundle by remember { mutableStateOf<PgBackupBundle?>(null) }
     var showRoomDialog by remember { mutableStateOf(false) }
     var editingRoom by remember { mutableStateOf<RoomEntity?>(null) }
 
@@ -161,11 +177,86 @@ private fun OwnerPortalShell(
     var settlingMoveOutNotice by remember { mutableStateOf<MoveOutNoticeEntity?>(null) }
     var quickPaymentTenant by remember { mutableStateOf<TenantEntity?>(null) }
 
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val result = runCatching {
+                    val json = viewModel.exportBackupJson()
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openOutputStream(uri)?.use { stream ->
+                            stream.write(json.toByteArray(Charsets.UTF_8))
+                        } ?: throw IllegalStateException("Unable to open backup file for writing")
+                    }
+                }
+                result.onSuccess {
+                    viewModel.notifyMessage("Backup saved successfully")
+                }.onFailure { err ->
+                    viewModel.notifyMessage("Backup failed: ${err.message ?: "unknown error"}")
+                }
+            }
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val rawResult = runCatching {
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openInputStream(uri)?.use { stream ->
+                            stream.bufferedReader(Charsets.UTF_8).readText()
+                        } ?: throw IllegalStateException("Unable to read selected file")
+                    }
+                }
+                rawResult.onSuccess { rawJson ->
+                    PgBackupManager.parse(rawJson)
+                        .onSuccess { bundle ->
+                            showPropertySettings = false
+                            pendingRestoreBundle = bundle
+                        }
+                        .onFailure { err ->
+                            viewModel.notifyMessage(err.message ?: "Invalid backup file")
+                        }
+                }.onFailure { err ->
+                    viewModel.notifyMessage("Restore failed: ${err.message ?: "unable to read file"}")
+                }
+            }
+        }
+    }
+
     // Return to Overview when pressing Back on any secondary tab
-    BackHandler(enabled = currentDestination != NestPgDestination.OVERVIEW) {
+    BackHandler(enabled = !showPropertySettings && currentDestination != NestPgDestination.OVERVIEW) {
         currentDestination = NestPgDestination.OVERVIEW
     }
 
+    if (showPropertySettings) {
+        OwnerProfileSettingsScreen(
+            profile = uiState.profile,
+            summary = uiState.summary,
+            snackbarHostState = snackbarHostState,
+            onBack = { showPropertySettings = false },
+            onSaveProfile = { viewModel.saveProfile(it) },
+            onSelectThemeMode = { viewModel.updateThemeMode(it) },
+            onChangePin = { currentPin, newPin, onResult ->
+                viewModel.changeOwnerPin(currentPin, newPin, onResult)
+            },
+            onExportBackup = {
+                val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+                exportBackupLauncher.launch("nestpg_backup_$stamp.json")
+            },
+            onRestoreBackup = {
+                importBackupLauncher.launch(arrayOf("application/json", "*/*"))
+            },
+            onSignOut = {
+                showPropertySettings = false
+                viewModel.logout()
+            },
+            onNotify = { viewModel.notifyMessage(it) }
+        )
+    } else {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 600.dp
 
@@ -379,6 +470,8 @@ private fun OwnerPortalShell(
                                 onApprovePayment = { viewModel.approveCustomerRentPayment(it.record) },
                                 onRejectPayment = { rejectingPaymentRecord = it },
                                 onEditBillCharges = { editingBillRecord = it },
+                                onApplyLateFees = { viewModel.applyLateFeesForSelectedMonth() },
+                                onWaiveLateFee = { viewModel.waiveLateFee(it.record) },
                                 modifier = contentModifier
                             )
                         }
@@ -397,6 +490,7 @@ private fun OwnerPortalShell(
                 }
             }
         }
+    }
     }
 
     // Room Detail Sheet
@@ -467,13 +561,13 @@ private fun OwnerPortalShell(
     }
 
     // Dialogs
-    if (showPropertySettings) {
-        PropertySettingsDialog(
-            profile = uiState.profile,
-            onDismiss = { showPropertySettings = false },
-            onSave = {
-                showPropertySettings = false
-                viewModel.saveProfile(it)
+    pendingRestoreBundle?.let { bundle ->
+        RestoreBackupConfirmDialog(
+            bundle = bundle,
+            onDismiss = { pendingRestoreBundle = null },
+            onConfirmRestore = {
+                viewModel.restoreBackup(bundle)
+                pendingRestoreBundle = null
             }
         )
     }

@@ -7,7 +7,14 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+
+val LocalNestPgDarkTheme = staticCompositionLocalOf { false }
 
 private val NestPgLightColorScheme = lightColorScheme(
     primary = PinePrimaryLight,
@@ -84,11 +91,22 @@ fun NestPgTheme(
     content: @Composable () -> Unit
 ) {
     val colorScheme = if (darkTheme) NestPgDarkColorScheme else NestPgLightColorScheme
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? android.app.Activity)?.window ?: return@SideEffect
+            val insetsController = WindowCompat.getInsetsController(window, view)
+            insetsController.isAppearanceLightStatusBars = !darkTheme
+            insetsController.isAppearanceLightNavigationBars = !darkTheme
+        }
+    }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = NestPgTypography,
-        shapes = NestPgShapes,
-        content = content
-    )
+    CompositionLocalProvider(LocalNestPgDarkTheme provides darkTheme) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = NestPgTypography,
+            shapes = NestPgShapes,
+            content = content
+        )
+    }
 }

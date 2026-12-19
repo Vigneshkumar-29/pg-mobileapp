@@ -20,7 +20,10 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -28,6 +31,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -45,6 +49,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -74,7 +80,7 @@ fun EditRentBillDialog(
     val elecVal = electricityText.toIntOrNull() ?: 0
     val adjAbs = adjustmentAbsText.toIntOrNull() ?: 0
     val signedAdj = if (isDiscount) -adjAbs else adjAbs
-    val totalDue = (baseVal + elecVal + signedAdj).coerceAtLeast(0)
+    val totalDue = (baseVal + elecVal + signedAdj + record.lateFeeApplied).coerceAtLeast(0)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -204,7 +210,11 @@ fun EditRentBillDialog(
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                             Text(
-                                text = "Visible immediately to resident",
+                                text = if (record.lateFeeApplied > 0) {
+                                    "Includes ${BillingMonthUtil.formatCurrency(record.lateFeeApplied, currencySymbol)} late fee"
+                                } else {
+                                    "Visible immediately to resident"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -680,6 +690,220 @@ fun SettleMoveOutDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        }
+    )
+}
+
+@Composable
+fun RestoreBackupConfirmDialog(
+    bundle: com.example.data.backup.PgBackupBundle,
+    onDismiss: () -> Unit,
+    onConfirmRestore: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "Restore Backup?",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Restoring will replace all data currently on this phone with the backup created on ${BillingMonthUtil.formatDate(bundle.exportedAtMillis)}.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = bundle.profile.propertyName,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                        )
+                        Text(
+                            text = "${bundle.rooms.size} rooms · ${bundle.tenants.size} tenants · ${bundle.rentRecords.size} rent bills",
+                            fontFamily = DmMonoFontFamily,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "${bundle.moveOutNotices.size} move-out notices · ${bundle.issues.size} issues",
+                            fontFamily = DmMonoFontFamily,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirmRestore,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError
+                ),
+                modifier = Modifier.testTag("confirm_restore_backup_button")
+            ) {
+                Text("Replace & Restore")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        }
+    )
+}
+
+@Composable
+fun ChangeOwnerPinDialog(
+    onDismiss: () -> Unit,
+    onChangePin: (currentPin: String, newPin: String, onResult: (Result<Unit>) -> Unit) -> Unit
+) {
+    var currentPin by remember { mutableStateOf("") }
+    var newPin by remember { mutableStateOf("") }
+    var confirmPin by remember { mutableStateOf("") }
+    var showPins by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var isSaving by remember { mutableStateOf(false) }
+
+    val transformation = if (showPins) VisualTransformation.None else PasswordVisualTransformation()
+
+    AlertDialog(
+        onDismissRequest = { if (!isSaving) onDismiss() },
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Lock,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = "Change Owner PIN",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Verify your current 4-digit PIN before setting a new one. Default PIN is 1234 if unchanged.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                OutlinedTextField(
+                    value = currentPin,
+                    onValueChange = {
+                        currentPin = it.filter(Char::isDigit).take(4)
+                        errorMessage = null
+                    },
+                    label = { Text("Current PIN") },
+                    singleLine = true,
+                    visualTransformation = transformation,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    trailingIcon = {
+                        IconButton(onClick = { showPins = !showPins }) {
+                            Icon(
+                                imageVector = if (showPins) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                contentDescription = if (showPins) "Hide PINs" else "Show PINs"
+                            )
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("change_pin_current_input")
+                )
+
+                OutlinedTextField(
+                    value = newPin,
+                    onValueChange = {
+                        newPin = it.filter(Char::isDigit).take(4)
+                        errorMessage = null
+                    },
+                    label = { Text("New 4-Digit PIN") },
+                    singleLine = true,
+                    visualTransformation = transformation,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("change_pin_new_input")
+                )
+
+                OutlinedTextField(
+                    value = confirmPin,
+                    onValueChange = {
+                        confirmPin = it.filter(Char::isDigit).take(4)
+                        errorMessage = null
+                    },
+                    label = { Text("Confirm New PIN") },
+                    singleLine = true,
+                    visualTransformation = transformation,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("change_pin_confirm_input")
+                )
+
+                if (!errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = errorMessage!!,
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("change_pin_error_text")
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    when {
+                        currentPin.length != 4 -> errorMessage = "Enter your current 4-digit PIN."
+                        newPin.length != 4 -> errorMessage = "New PIN must be exactly 4 digits."
+                        newPin != confirmPin -> errorMessage = "New PIN and confirmation do not match."
+                        else -> {
+                            isSaving = true
+                            onChangePin(currentPin, newPin) { result ->
+                                isSaving = false
+                                result.onSuccess { onDismiss() }
+                                    .onFailure { err ->
+                                        errorMessage = err.message ?: "Unable to update PIN."
+                                    }
+                            }
+                        }
+                    }
+                },
+                enabled = !isSaving && currentPin.length == 4 && newPin.length == 4 && confirmPin.length == 4,
+                modifier = Modifier.testTag("confirm_change_pin_button")
+            ) {
+                Text(if (isSaving) "Saving..." else "Update PIN")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isSaving
+            ) {
                 Text(stringResource(R.string.action_cancel))
             }
         }

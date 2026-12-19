@@ -29,9 +29,9 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.HomeWork
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.ReceiptLong
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
@@ -71,11 +71,13 @@ import com.example.data.model.RentStatus
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.MoveOutStatusBadge
 import com.example.ui.components.OccupancyDonutRing
+import com.example.ui.components.OverdueBadge
 import com.example.ui.components.PriorityBadge
 import com.example.ui.components.RentStatusBadge
 import com.example.ui.components.SectionHeader
 import com.example.ui.theme.DmMonoFontFamily
 import com.example.ui.util.BillingMonthUtil
+import com.example.ui.util.ShareReceiptUtil
 import com.example.ui.viewmodel.PgUiState
 
 @Composable
@@ -98,12 +100,14 @@ fun OverviewScreen(
     onAdvanceIssue: (MaintenanceIssueEntity, IssueStatus) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val currency = uiState.profile.currencySymbol
     val summary = uiState.summary
+    val overdueRents = uiState.overdueRentRecords
     val verifyingRents = uiState.pendingVerificationRecords
     val activeMoveOuts = uiState.activeMoveOutNotices
     val pendingRents = uiState.monthRentRecords.filter {
-        it.rentStatus == RentStatus.PENDING || it.rentStatus == RentStatus.PARTIAL
+        !it.isOverdue && (it.rentStatus == RentStatus.PENDING || it.rentStatus == RentStatus.PARTIAL)
     }
     val activeIssues = uiState.issues.filter { IssueStatus.fromName(it.status) != IssueStatus.RESOLVED }
 
@@ -137,6 +141,339 @@ fun OverviewScreen(
                     secondaryActionLabel = stringResource(R.string.btn_load_sample_data),
                     onSecondaryAction = onLoadSampleData
                 )
+            }
+        }
+
+        // PRIORITY 1: Overdue Rent Alerts (top of dashboard)
+        if (overdueRents.isNotEmpty()) {
+            item {
+                SectionHeader(
+                    title = "Overdue Rent Alerts",
+                    subtitle = "${overdueRents.size} overdue · ${BillingMonthUtil.formatCurrency(summary.overdueRentAmount, currency)} pending",
+                    trailing = {
+                        TextButton(
+                            onClick = {
+                                ShareReceiptUtil.shareBulkOverdueReminders(
+                                    context = context,
+                                    profile = uiState.profile,
+                                    overdueRecords = overdueRents
+                                )
+                            },
+                            modifier = Modifier.testTag("overview_remind_all_overdue")
+                        ) {
+                            Text("Remind All")
+                        }
+                    }
+                )
+            }
+            items(overdueRents.take(4).size) { idx ->
+                val item = overdueRents[idx]
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("overview_overdue_card_${item.record.id}")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${item.tenantName} · Room ${item.roomNumber}",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "Balance ${BillingMonthUtil.formatCurrency(item.balanceDue, currency)} · ${BillingMonthUtil.formatMonthLabel(item.record.billingMonth)}",
+                                    fontFamily = DmMonoFontFamily,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
+                                )
+                            }
+                            OverdueBadge(item.overdueDays)
+                        }
+                        if (item.record.lateFeeApplied > 0) {
+                            Text(
+                                text = "Includes ${BillingMonthUtil.formatCurrency(item.record.lateFeeApplied, currency)} late fee",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        } else if (uiState.profile.lateFeeEnabled && item.pendingLateFeeDelta > 0) {
+                            Text(
+                                text = "Late fee due: ${BillingMonthUtil.formatCurrency(item.pendingLateFeeDelta, currency)} (apply in Rent tab)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = { onCollectRent(item) },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("overview_collect_overdue_${item.record.id}")
+                            ) {
+                                Text("Collect", style = MaterialTheme.typography.labelMedium)
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    ShareReceiptUtil.shareRentReminder(
+                                        context = context,
+                                        profile = uiState.profile,
+                                        details = item
+                                    )
+                                },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("overview_remind_overdue_${item.record.id}")
+                            ) {
+                                Text("Remind", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // PRIORITY 2: Upcoming Vacancies (30-Day Move-Out Notices) & Vacant Beds alert
+        if (activeMoveOuts.isNotEmpty() || summary.vacantBeds > 0) {
+            item {
+                SectionHeader(
+                    title = "Vacancy Alerts",
+                    subtitle = buildString {
+                        append("${summary.vacantBeds} bed${if (summary.vacantBeds == 1) "" else "s"} vacant now")
+                        if (activeMoveOuts.isNotEmpty()) {
+                            append(" · ${activeMoveOuts.size} move-out notice${if (activeMoveOuts.size == 1) "" else "s"}")
+                        }
+                    },
+                    trailing = {
+                        TextButton(onClick = onOpenRoomsTab) {
+                            Text("Rooms")
+                        }
+                    }
+                )
+            }
+            if (activeMoveOuts.isNotEmpty()) {
+                items(activeMoveOuts.size) { idx ->
+                    val notice = activeMoveOuts[idx]
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        shape = RoundedCornerShape(18.dp),
+                        tonalElevation = 1.dp,
+                        shadowElevation = 1.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("overview_moveout_card_${notice.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.tertiaryContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CalendarMonth,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = notice.tenantName,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    MoveOutStatusBadge(notice.moveOutStatus)
+                                }
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = "Room ${notice.roomNumberLabel} · Vacates ${BillingMonthUtil.formatDate(notice.plannedVacateDateMillis)}",
+                                    fontFamily = DmMonoFontFamily,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "Deposit held: ${BillingMonthUtil.formatCurrency(notice.depositHeld, currency)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            FilledTonalButton(
+                                onClick = { onReviewMoveOutNotice(notice) },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("overview_settle_moveout_${notice.id}")
+                            ) {
+                                Text("Settle", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // PRIORITY 3: Pending Payment Approvals (Customer-submitted UTRs awaiting Owner verification)
+        if (verifyingRents.isNotEmpty()) {
+            item {
+                SectionHeader(
+                    title = "Payment Approvals",
+                    subtitle = "${verifyingRents.size} resident payment${if (verifyingRents.size == 1) "" else "s"} awaiting UTR check",
+                    trailing = {
+                        TextButton(onClick = onOpenRentTab) {
+                            Text("Rent Tab")
+                        }
+                    }
+                )
+            }
+            items(verifyingRents.size) { idx ->
+                val item = verifyingRents[idx]
+                val rec = item.record
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("overview_verify_card_${rec.id}")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(MaterialTheme.colorScheme.primary),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.VerifiedUser,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = item.tenantName,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "Room ${item.roomNumber} · ${BillingMonthUtil.formatMonthLabel(rec.billingMonth)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            RentStatusBadge(item.rentStatus)
+                        }
+
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${rec.submittedMode.ifBlank { "UPI" }} · UTR: ${rec.submittedRef.ifBlank { "—" }}",
+                                        fontFamily = DmMonoFontFamily,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "Submitted ${BillingMonthUtil.formatDate(rec.submittedAtMillis)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Text(
+                                    text = BillingMonthUtil.formatCurrency(
+                                        rec.submittedAmount.takeIf { it > 0 } ?: item.balanceDue,
+                                        currency
+                                    ),
+                                    fontFamily = DmMonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 16.sp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = { onApprovePayment(item) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("overview_approve_payment_${rec.id}")
+                            ) {
+                                Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Verify & Approve")
+                            }
+                            OutlinedButton(
+                                onClick = { onRejectPayment(item) },
+                                modifier = Modifier.testTag("overview_flag_payment_${rec.id}")
+                            ) {
+                                Icon(Icons.Filled.Flag, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Flag")
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -355,228 +692,11 @@ fun OverviewScreen(
             }
         }
 
-        // Pending Payment Approvals (Customer-submitted UTRs awaiting Owner verification)
-        if (verifyingRents.isNotEmpty()) {
-            item {
-                SectionHeader(
-                    title = "Payment Approvals",
-                    subtitle = "${verifyingRents.size} resident payment${if (verifyingRents.size == 1) "" else "s"} awaiting UTR check",
-                    trailing = {
-                        TextButton(onClick = onOpenRentTab) {
-                            Text("Rent Tab")
-                        }
-                    }
-                )
-            }
-            items(verifyingRents.size) { idx ->
-                val item = verifyingRents[idx]
-                val rec = item.record
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                    shape = RoundedCornerShape(20.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("overview_verify_card_${rec.id}")
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(MaterialTheme.colorScheme.primary),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.VerifiedUser,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onPrimary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                                Column {
-                                    Text(
-                                        text = item.tenantName,
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "Room ${item.roomNumber} · ${BillingMonthUtil.formatMonthLabel(rec.billingMonth)}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            RentStatusBadge(item.rentStatus)
-                        }
-
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "${rec.submittedMode.ifBlank { "UPI" }} · UTR: ${rec.submittedRef.ifBlank { "—" }}",
-                                        fontFamily = DmMonoFontFamily,
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "Submitted ${BillingMonthUtil.formatDate(rec.submittedAtMillis)}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Text(
-                                    text = BillingMonthUtil.formatCurrency(
-                                        rec.submittedAmount.takeIf { it > 0 } ?: item.balanceDue,
-                                        currency
-                                    ),
-                                    fontFamily = DmMonoFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 16.sp,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = { onApprovePayment(item) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("overview_approve_payment_${rec.id}")
-                            ) {
-                                Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Verify & Approve")
-                            }
-                            OutlinedButton(
-                                onClick = { onRejectPayment(item) },
-                                modifier = Modifier.testTag("overview_flag_payment_${rec.id}")
-                            ) {
-                                Icon(Icons.Filled.Flag, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Flag")
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Upcoming Vacancies (30-Day Move-Out Notices)
-        if (activeMoveOuts.isNotEmpty()) {
-            item {
-                SectionHeader(
-                    title = "Upcoming Vacancies",
-                    subtitle = "${activeMoveOuts.size} active notice${if (activeMoveOuts.size == 1) "" else "s"} · Plan bed refills early"
-                )
-            }
-            items(activeMoveOuts.size) { idx ->
-                val notice = activeMoveOuts[idx]
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    shape = RoundedCornerShape(18.dp),
-                    tonalElevation = 1.dp,
-                    shadowElevation = 1.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("overview_moveout_card_${notice.id}")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.tertiaryContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.CalendarMonth,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = notice.tenantName,
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                MoveOutStatusBadge(notice.moveOutStatus)
-                            }
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = "Room ${notice.roomNumberLabel} · Vacates ${BillingMonthUtil.formatDate(notice.plannedVacateDateMillis)}",
-                                fontFamily = DmMonoFontFamily,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = "Deposit held: ${BillingMonthUtil.formatCurrency(notice.depositHeld, currency)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        FilledTonalButton(
-                            onClick = { onReviewMoveOutNotice(notice) },
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("overview_settle_moveout_${notice.id}")
-                        ) {
-                            Text("Settle", style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                }
-            }
-        }
-
-        // Needs Attention Section
+        // Upcoming Dues & Open Issues Section
         item {
             SectionHeader(
                 title = stringResource(R.string.attention_needed_title),
-                subtitle = "${pendingRents.size} rent due · ${activeIssues.size} open issues",
+                subtitle = "${pendingRents.size} upcoming due · ${activeIssues.size} open issues",
                 trailing = if (pendingRents.isNotEmpty()) {
                     {
                         TextButton(onClick = onOpenRentTab) {
@@ -587,7 +707,7 @@ fun OverviewScreen(
             )
         }
 
-        if (pendingRents.isEmpty() && activeIssues.isEmpty() && verifyingRents.isEmpty() && activeMoveOuts.isEmpty()) {
+        if (pendingRents.isEmpty() && activeIssues.isEmpty() && overdueRents.isEmpty() && verifyingRents.isEmpty() && activeMoveOuts.isEmpty()) {
             item {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -616,7 +736,7 @@ fun OverviewScreen(
                 }
             }
         } else {
-            // Top pending rent dues
+            // Top pending non-overdue rent dues
             items(pendingRents.take(3).size) { idx ->
                 val item = pendingRents[idx]
                 Surface(
@@ -820,7 +940,7 @@ private fun PropertyHeroBanner(
                         modifier = Modifier.testTag("property_settings_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.Settings,
+                            imageVector = Icons.Filled.ManageAccounts,
                             contentDescription = stringResource(R.string.cd_settings)
                         )
                     }

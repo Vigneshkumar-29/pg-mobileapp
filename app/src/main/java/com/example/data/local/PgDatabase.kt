@@ -22,7 +22,7 @@ import com.example.data.model.UserSessionEntity
         MoveOutNoticeEntity::class,
         MaintenanceIssueEntity::class
     ],
-    version = 5,
+    version = 7,
     exportSchema = false
 )
 abstract class PgDatabase : RoomDatabase() {

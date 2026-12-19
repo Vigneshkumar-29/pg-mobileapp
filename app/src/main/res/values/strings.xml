@@ -117,12 +117,23 @@
     <string name="cnav_stay">My Stay</string>
     <string name="cnav_rent">My Rent</string>
     <string name="cnav_complaints">Complaints</string>
+    <string name="cnav_profile">Profile</string>
     <string name="customer_raise_complaint">Raise Complaint</string>
     <string name="customer_call_manager">Call Manager</string>
     <string name="customer_pay_rent">Pay Rent</string>
     <string name="customer_pay_now">Pay Now</string>
     <string name="customer_my_rent_title">My Rent Ledger</string>
     <string name="customer_complaints_title">My Complaints</string>
+
+    <!-- Profile & Settings -->
+    <string name="owner_settings_title">Profile &amp; Settings</string>
+    <string name="customer_profile_title">My Profile</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="action_share_qr_poster">Share QR Poster</string>
+    <string name="action_share_pass">Share Pass</string>
+    <string name="action_change_pin">Change PIN</string>
+    <string name="appearance_title">Appearance</string>
+    <string name="offline_mode_footer">NestPG · Offline Local Mode</string>
 
     <!-- Common -->
     <string name="action_save">Save</string>
@@ -131,7 +142,7 @@
     <string name="action_edit">Edit</string>
     <string name="action_close">Close</string>
     <string name="cd_hero_banner">PG residence building illustration</string>
-    <string name="cd_settings">Property settings</string>
+    <string name="cd_settings">Profile and settings</string>
     <string name="cd_prev_month">Previous month</string>
     <string name="cd_next_month">Next month</string>
 </resources>

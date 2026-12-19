@@ -113,6 +113,43 @@ class PgRepository(private val dao: PgDao) {
         dao.upsertProfile(profile.copy(id = 1, currencySymbol = "₹"))
     }
 
+    suspend fun updateThemeMode(mode: com.example.data.model.ThemeMode) {
+        val current = dao.getProfileOnce()
+        if (current == null) {
+            dao.upsertProfile(PgProfileEntity(themeMode = mode.name))
+        } else {
+            dao.updateThemeMode(mode.name)
+        }
+    }
+
+    suspend fun changeOwnerPin(currentPinInput: String, newPinInput: String): Result<Unit> {
+        val current = dao.getProfileOnce() ?: PgProfileEntity().also { dao.upsertProfile(it) }
+        val expected = current.ownerPin.ifBlank { "1234" }
+        val cleanNew = newPinInput.trim()
+        return when {
+            currentPinInput.trim() != expected ->
+                Result.failure(IllegalArgumentException("Current PIN is incorrect."))
+            cleanNew.length != 4 || !cleanNew.all { it.isDigit() } ->
+                Result.failure(IllegalArgumentException("New PIN must be exactly 4 digits."))
+            else -> {
+                dao.upsertProfile(current.copy(ownerPin = cleanNew))
+                Result.success(Unit)
+            }
+        }
+    }
+
+    suspend fun updateCustomerPersonalInfo(
+        tenantId: Long,
+        emergencyContact: String,
+        notes: String
+    ) {
+        dao.updateTenantSafeContact(
+            tenantId = tenantId,
+            emergencyContact = emergencyContact.trim(),
+            notes = notes.trim()
+        )
+    }
+
     // Rooms
     suspend fun saveRoom(room: RoomEntity): Long {
         return if (room.id == 0L) {
@@ -246,7 +283,7 @@ class PgRepository(private val dao: PgDao) {
     ) {
         val safeBase = baseRent.coerceAtLeast(0)
         val safeElec = electricityCharge.coerceAtLeast(0)
-        val newTotalDue = (safeBase + safeElec + extraAdjustment).coerceAtLeast(0)
+        val newTotalDue = (safeBase + safeElec + extraAdjustment + record.lateFeeApplied).coerceAtLeast(0)
         val currentStatus = RentStatus.fromName(record.status)
         val nextStatus = when {
             currentStatus == RentStatus.VERIFYING -> RentStatus.VERIFYING
@@ -263,6 +300,84 @@ class PgRepository(private val dao: PgDao) {
                 status = nextStatus.name,
                 note = note.trim()
             )
+        )
+    }
+
+    suspend fun applyLateFeesToOverdue(billingMonth: String): Int {
+        val profile = dao.getProfileOnce() ?: PgProfileEntity()
+        if (!profile.lateFeeEnabled || profile.lateFeeAmount <= 0) return 0
+        val daysOverdue = com.example.ui.util.BillingMonthUtil.daysOverdue(billingMonth, profile.rentDueDay)
+        val suggested = com.example.ui.util.BillingMonthUtil.computeSuggestedLateFee(
+            daysOverdue = daysOverdue,
+            enabled = true,
+            graceDays = profile.lateFeeGraceDays,
+            feeType = profile.lateFeeRuleType,
+            feeAmount = profile.lateFeeAmount
+        )
+        if (suggested <= 0) return 0
+
+        val records = dao.getRentRecordsForMonthOnce(billingMonth)
+        var updatedCount = 0
+        for (record in records) {
+            val status = RentStatus.fromName(record.status)
+            if (status == RentStatus.PENDING || status == RentStatus.PARTIAL) {
+                if (suggested > record.lateFeeApplied) {
+                    val delta = suggested - record.lateFeeApplied
+                    val newDue = record.amountDue + delta
+                    dao.updateRentRecord(
+                        record.copy(
+                            lateFeeApplied = suggested,
+                            amountDue = newDue
+                        )
+                    )
+                    updatedCount++
+                }
+            }
+        }
+        return updatedCount
+    }
+
+    suspend fun waiveLateFee(record: RentRecordEntity) {
+        if (record.lateFeeApplied <= 0) return
+        val newDue = (record.amountDue - record.lateFeeApplied).coerceAtLeast(0)
+        val currentStatus = RentStatus.fromName(record.status)
+        val nextStatus = when {
+            currentStatus == RentStatus.VERIFYING -> RentStatus.VERIFYING
+            record.amountPaid >= newDue && newDue > 0 -> RentStatus.PAID
+            record.amountPaid > 0 -> RentStatus.PARTIAL
+            else -> RentStatus.PENDING
+        }
+        dao.updateRentRecord(
+            record.copy(
+                lateFeeApplied = 0,
+                amountDue = newDue,
+                status = nextStatus.name
+            )
+        )
+    }
+
+    suspend fun exportBackupJson(): String {
+        val bundle = com.example.data.backup.PgBackupBundle(
+            exportedAtMillis = System.currentTimeMillis(),
+            schemaVersion = 1,
+            profile = dao.getProfileOnce() ?: PgProfileEntity(),
+            rooms = dao.getAllRoomsOnce(),
+            tenants = dao.getAllTenantsOnce(),
+            rentRecords = dao.getAllRentRecordsOnce(),
+            moveOutNotices = dao.getAllMoveOutNoticesOnce(),
+            issues = dao.getAllIssuesOnce()
+        )
+        return com.example.data.backup.PgBackupManager.serialize(bundle)
+    }
+
+    suspend fun restoreBackup(bundle: com.example.data.backup.PgBackupBundle) {
+        dao.replaceAllData(
+            profile = bundle.profile,
+            rooms = bundle.rooms,
+            tenants = bundle.tenants,
+            rentRecords = bundle.rentRecords,
+            moveOutNotices = bundle.moveOutNotices,
+            issues = bundle.issues
         )
     }
 
@@ -505,7 +620,11 @@ class PgRepository(private val dao: PgDao) {
                 currencySymbol = "₹",
                 rentDueDay = 5,
                 ownerPin = existingPin,
-                upiId = "verandaliving@okaxis"
+                upiId = "verandaliving@okaxis",
+                lateFeeEnabled = true,
+                lateFeeGraceDays = 3,
+                lateFeeType = com.example.data.model.LateFeeType.PER_DAY.name,
+                lateFeeAmount = 50
             )
         )
 

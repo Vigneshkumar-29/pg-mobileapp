@@ -36,6 +36,7 @@ import kotlinx.coroutines.launch
 
 enum class RentFilter(val label: String) {
     ALL("All"),
+    OVERDUE("Overdue"),
     VERIFYING("Verifying"),
     PENDING("Pending"),
     PARTIAL("Partial"),
@@ -67,6 +68,7 @@ data class PgUiState(
     val allRentRecords: List<RentRecordEntity> = emptyList(),
     val monthRentRecords: List<RentRecordWithDetails> = emptyList(),
     val filteredRentRecords: List<RentRecordWithDetails> = emptyList(),
+    val overdueRentRecords: List<RentRecordWithDetails> = emptyList(),
     val pendingVerificationRecords: List<RentRecordWithDetails> = emptyList(),
     val rentFilter: RentFilter = RentFilter.ALL,
     val issues: List<MaintenanceIssueEntity> = emptyList(),
@@ -206,26 +208,42 @@ class PgViewModel(private val repository: PgRepository) : ViewModel() {
         fun toRentDetails(record: RentRecordEntity): RentRecordWithDetails {
             val tenant = tenantById[record.tenantId]
             val room = roomById[record.roomId] ?: tenant?.let { roomById[it.roomId] }
+            val overdueDays = BillingMonthUtil.daysOverdue(record.billingMonth, raw.profile.rentDueDay)
+            val suggestedLateFee = BillingMonthUtil.computeSuggestedLateFee(
+                daysOverdue = overdueDays,
+                enabled = raw.profile.lateFeeEnabled,
+                graceDays = raw.profile.lateFeeGraceDays,
+                feeType = raw.profile.lateFeeRuleType,
+                feeAmount = raw.profile.lateFeeAmount
+            )
             return RentRecordWithDetails(
                 record = record,
                 tenantName = tenant?.fullName ?: "Former Tenant",
                 tenantPhone = tenant?.phone ?: "",
                 roomNumber = room?.roomNumber ?: "-",
                 bedLabel = tenant?.bedLabel ?: "",
-                isTenantActive = tenant?.isActive ?: false
+                isTenantActive = tenant?.isActive ?: false,
+                overdueDays = overdueDays,
+                suggestedLateFee = suggestedLateFee
             )
         }
 
         val monthRentDetails = monthRecordsRaw.map(::toRentDetails).sortedWith(
             compareBy<RentRecordWithDetails> {
-                when (it.rentStatus) {
-                    RentStatus.VERIFYING -> 0
-                    RentStatus.PENDING -> 1
-                    RentStatus.PARTIAL -> 2
-                    RentStatus.PAID -> 3
+                when {
+                    it.isOverdue -> 0
+                    it.rentStatus == RentStatus.VERIFYING -> 1
+                    it.rentStatus == RentStatus.PENDING -> 2
+                    it.rentStatus == RentStatus.PARTIAL -> 3
+                    else -> 4
                 }
-            }.thenBy { it.roomNumber }.thenBy { it.tenantName }
+            }.thenByDescending { it.overdueDays }.thenBy { it.roomNumber }.thenBy { it.tenantName }
         )
+
+        val overdueAll = raw.rentRecords
+            .map(::toRentDetails)
+            .filter { it.isOverdue }
+            .sortedWith(compareByDescending<RentRecordWithDetails> { it.overdueDays }.thenBy { it.roomNumber })
 
         val pendingVerificationAll = raw.rentRecords
             .filter { RentStatus.fromName(it.status) == RentStatus.VERIFYING }
@@ -235,6 +253,7 @@ class PgViewModel(private val repository: PgRepository) : ViewModel() {
         val filteredRentRecords = monthRentDetails.filter { item ->
             when (filters.rentFilter) {
                 RentFilter.ALL -> true
+                RentFilter.OVERDUE -> item.isOverdue
                 RentFilter.VERIFYING -> item.rentStatus == RentStatus.VERIFYING
                 RentFilter.PENDING -> item.rentStatus == RentStatus.PENDING
                 RentFilter.PARTIAL -> item.rentStatus == RentStatus.PARTIAL
@@ -271,6 +290,8 @@ class PgViewModel(private val repository: PgRepository) : ViewModel() {
         val pendingRentCount = monthRecordsRaw.count {
             RentStatus.fromName(it.status) != RentStatus.PAID
         }
+        val overdueRentAmount = overdueAll.sumOf { it.balanceDue }
+        val unappliedLateFeeCount = monthRentDetails.count { it.isOverdue && it.pendingLateFeeDelta > 0 }
 
         val openIssuesCount = raw.issues.count { IssueStatus.fromName(it.status) != IssueStatus.RESOLVED }
         val urgentIssuesCount = raw.issues.count {
@@ -304,6 +325,7 @@ class PgViewModel(private val repository: PgRepository) : ViewModel() {
             allRentRecords = raw.rentRecords,
             monthRentRecords = monthRentDetails,
             filteredRentRecords = filteredRentRecords,
+            overdueRentRecords = overdueAll,
             pendingVerificationRecords = pendingVerificationAll,
             rentFilter = filters.rentFilter,
             issues = raw.issues,
@@ -321,6 +343,9 @@ class PgViewModel(private val repository: PgRepository) : ViewModel() {
                 collectedRent = collectedRent,
                 pendingRent = pendingRent,
                 pendingRentCount = pendingRentCount,
+                overdueRentCount = overdueAll.size,
+                overdueRentAmount = overdueRentAmount,
+                unappliedLateFeeCount = unappliedLateFeeCount,
                 pendingVerificationCount = pendingVerificationAll.size,
                 upcomingVacanciesCount = activeMoveOuts.size,
                 unbilledActiveTenantsCount = unbilledActiveCount,
@@ -583,6 +608,34 @@ class PgViewModel(private val repository: PgRepository) : ViewModel() {
         }
     }
 
+    fun updateThemeMode(mode: com.example.data.model.ThemeMode) {
+        viewModelScope.launch {
+            repository.updateThemeMode(mode)
+        }
+    }
+
+    fun changeOwnerPin(
+        currentPin: String,
+        newPin: String,
+        onResult: (Result<Unit>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val result = repository.changeOwnerPin(currentPin, newPin)
+            if (result.isSuccess) {
+                _snackbarMessages.tryEmit("Owner PIN updated")
+            }
+            onResult(result)
+        }
+    }
+
+    fun updateCustomerPersonalInfo(emergencyContact: String, notes: String) {
+        val currentTenant = uiState.value.customerPortal.tenant ?: return
+        viewModelScope.launch {
+            repository.updateCustomerPersonalInfo(currentTenant.id, emergencyContact, notes)
+            _snackbarMessages.tryEmit("Profile contact details updated")
+        }
+    }
+
     fun saveRoom(room: RoomEntity) {
         viewModelScope.launch {
             val isNew = room.id == 0L
@@ -716,6 +769,38 @@ class PgViewModel(private val repository: PgRepository) : ViewModel() {
             repository.loadSamplePgData(_selectedBillingMonth.value)
             _snackbarMessages.tryEmit("Sample PG loaded — customize anytime")
         }
+    }
+
+    fun applyLateFeesForSelectedMonth() {
+        viewModelScope.launch {
+            val month = _selectedBillingMonth.value
+            val count = repository.applyLateFeesToOverdue(month)
+            if (count > 0) {
+                _snackbarMessages.tryEmit("Applied late fees to $count overdue bill${if (count == 1) "" else "s"}")
+            } else {
+                _snackbarMessages.tryEmit("No new late fees due under your current grace rule")
+            }
+        }
+    }
+
+    fun waiveLateFee(record: RentRecordEntity) {
+        viewModelScope.launch {
+            repository.waiveLateFee(record)
+            _snackbarMessages.tryEmit("Late fee waived")
+        }
+    }
+
+    suspend fun exportBackupJson(): String = repository.exportBackupJson()
+
+    fun restoreBackup(bundle: com.example.data.backup.PgBackupBundle) {
+        viewModelScope.launch {
+            repository.restoreBackup(bundle)
+            _snackbarMessages.tryEmit("Restored backup: ${bundle.summaryLabel}")
+        }
+    }
+
+    fun notifyMessage(message: String) {
+        _snackbarMessages.tryEmit(message)
     }
 
     private data class RawPgData(

@@ -4,10 +4,13 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,6 +24,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -30,9 +36,12 @@ import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -46,9 +55,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -58,6 +72,7 @@ import com.example.R
 import com.example.data.model.IdProofType
 import com.example.data.model.IssueCategory
 import com.example.data.model.IssuePriority
+import com.example.data.model.LateFeeType
 import com.example.data.model.MaintenanceIssueEntity
 import com.example.data.model.PaymentMode
 import com.example.data.model.PgProfileEntity
@@ -66,6 +81,7 @@ import com.example.data.model.RoomWithOccupancy
 import com.example.data.model.TenantEntity
 import com.example.ui.theme.DmMonoFontFamily
 import com.example.ui.util.BillingMonthUtil
+import com.example.ui.util.UpiQrUtil
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -817,7 +833,9 @@ fun IssueFormDialog(
 fun PropertySettingsDialog(
     profile: PgProfileEntity,
     onDismiss: () -> Unit,
-    onSave: (PgProfileEntity) -> Unit
+    onSave: (PgProfileEntity) -> Unit,
+    onExportBackup: () -> Unit = {},
+    onRestoreBackup: () -> Unit = {}
 ) {
     var propertyName by remember { mutableStateOf(profile.propertyName) }
     var address by remember { mutableStateOf(profile.address) }
@@ -826,6 +844,10 @@ fun PropertySettingsDialog(
     var rentDueDayText by remember { mutableStateOf(profile.rentDueDay.toString()) }
     var ownerPinText by remember { mutableStateOf(profile.ownerPin) }
     var upiIdText by remember { mutableStateOf(profile.upiId) }
+    var lateFeeEnabled by remember { mutableStateOf(profile.lateFeeEnabled) }
+    var lateFeeGraceText by remember { mutableStateOf(profile.lateFeeGraceDays.toString()) }
+    var lateFeeType by remember { mutableStateOf(profile.lateFeeRuleType) }
+    var lateFeeAmountText by remember { mutableStateOf(profile.lateFeeAmount.toString()) }
     var pinError by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
@@ -888,7 +910,9 @@ fun PropertySettingsDialog(
                     label = { Text(stringResource(R.string.label_owner_upi_id)) },
                     placeholder = { Text("e.g. mypg@okaxis") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_upi_id_input")
                 )
                 OutlinedTextField(
                     value = ownerPinText,
@@ -910,6 +934,114 @@ fun PropertySettingsDialog(
                         color = MaterialTheme.colorScheme.error
                     )
                 }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                // Late Fee Rules Section
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Late Fee Rules",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                        )
+                        Text(
+                            text = "Auto-calculate overdue penalties",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = lateFeeEnabled,
+                        onCheckedChange = { lateFeeEnabled = it },
+                        modifier = Modifier.testTag("settings_late_fee_switch")
+                    )
+                }
+
+                if (lateFeeEnabled) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LateFeeType.entries.forEach { type ->
+                            FilterChip(
+                                selected = lateFeeType == type,
+                                onClick = { lateFeeType = type },
+                                label = { Text(type.label) },
+                                modifier = Modifier.testTag("late_fee_type_${type.name.lowercase()}")
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = lateFeeGraceText,
+                            onValueChange = { lateFeeGraceText = it.filter { ch -> ch.isDigit() }.take(2) },
+                            label = { Text("Grace Days") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_grace_days_input")
+                        )
+                        OutlinedTextField(
+                            value = lateFeeAmountText,
+                            onValueChange = { lateFeeAmountText = it.filter { ch -> ch.isDigit() } },
+                            label = {
+                                Text(
+                                    if (lateFeeType == LateFeeType.PER_DAY) "₹ per Day"
+                                    else "Flat ₹ Fee"
+                                )
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_late_fee_amount_input")
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                // Offline Backup & Restore Section
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Offline Backup & Restore",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                    )
+                    Text(
+                        text = "Save your rooms, tenants, rent bills, and notices to a JSON file or restore anytime — no cloud needed.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = onExportBackup,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_export_backup_button")
+                        ) {
+                            Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Backup", style = MaterialTheme.typography.labelMedium)
+                        }
+                        OutlinedButton(
+                            onClick = onRestoreBackup,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_restore_backup_button")
+                        ) {
+                            Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Restore", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
@@ -920,6 +1052,8 @@ fun PropertySettingsDialog(
                         return@Button
                     }
                     val dueDay = (rentDueDayText.toIntOrNull() ?: 5).coerceIn(1, 28)
+                    val graceDays = (lateFeeGraceText.toIntOrNull() ?: 3).coerceIn(0, 20)
+                    val feeAmount = (lateFeeAmountText.toIntOrNull() ?: 0).coerceAtLeast(0)
                     onSave(
                         profile.copy(
                             propertyName = propertyName.trim().ifEmpty { "My PG Residence" },
@@ -929,7 +1063,11 @@ fun PropertySettingsDialog(
                             currencySymbol = "₹",
                             rentDueDay = dueDay,
                             ownerPin = ownerPinText,
-                            upiId = upiIdText.trim()
+                            upiId = upiIdText.trim(),
+                            lateFeeEnabled = lateFeeEnabled,
+                            lateFeeGraceDays = graceDays,
+                            lateFeeType = lateFeeType.name,
+                            lateFeeAmount = feeAmount
                         )
                     )
                 },
@@ -959,16 +1097,31 @@ fun CustomerPayRentDialog(
     baseRent: Int = ownerSetMonthlyRent,
     electricityCharge: Int = 0,
     extraAdjustment: Int = 0,
+    lateFeeApplied: Int = 0,
     onDismiss: () -> Unit,
     onConfirmPayment: (mode: PaymentMode, referenceNote: String) -> Unit
 ) {
     val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
     var selectedMode by remember { mutableStateOf(PaymentMode.UPI) }
     var referenceNote by remember { mutableStateOf("") }
     var refError by remember { mutableStateOf<String?>(null) }
     val monthLabel = BillingMonthUtil.formatMonthLabel(billingMonth)
-    val hasBreakdown = electricityCharge != 0 || extraAdjustment != 0
+    val hasBreakdown = electricityCharge != 0 || extraAdjustment != 0 || lateFeeApplied != 0
     val requiresUtr = selectedMode != PaymentMode.CASH
+    val upiUri = remember(upiId, propertyName, amountPayableNow, monthLabel, roomLabel) {
+        if (upiId.isNotBlank()) {
+            UpiQrUtil.buildUpiPayUri(
+                upiId = upiId,
+                payeeName = propertyName,
+                amountInr = amountPayableNow,
+                note = "PG Rent $monthLabel ($roomLabel)"
+            )
+        } else null
+    }
+    val qrBitmap = remember(upiUri) {
+        upiUri?.toString()?.let { UpiQrUtil.generateQrBitmap(it, sizePx = 512) }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1033,6 +1186,9 @@ fun CustomerPayRentDialog(
                                 if (electricityCharge != 0) {
                                     add("Elec ${BillingMonthUtil.formatCurrency(electricityCharge, currencySymbol)}")
                                 }
+                                if (lateFeeApplied > 0) {
+                                    add("Late Fee ${BillingMonthUtil.formatCurrency(lateFeeApplied, currencySymbol)}")
+                                }
                                 if (extraAdjustment != 0) {
                                     val sign = if (extraAdjustment > 0) "+" else "-"
                                     add("Adj $sign${BillingMonthUtil.formatCurrency(kotlin.math.abs(extraAdjustment), currencySymbol)}")
@@ -1083,62 +1239,114 @@ fun CustomerPayRentDialog(
                     }
                 }
 
-                if (selectedMode == PaymentMode.UPI && upiId.isNotBlank()) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
+                if (selectedMode == PaymentMode.UPI) {
+                    if (upiId.isNotBlank() && upiUri != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = RoundedCornerShape(16.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                                .testTag("customer_upi_qr_card")
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
                                 Text(
-                                    text = "Owner UPI ID",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    text = "Scan to Pay ${BillingMonthUtil.formatCurrency(amountPayableNow, currencySymbol)}",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
-                                Text(
-                                    text = upiId,
-                                    fontFamily = DmMonoFontFamily,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
-                                )
-                            }
-                            FilledTonalButton(
-                                onClick = {
-                                    val uri = Uri.Builder()
-                                        .scheme("upi")
-                                        .authority("pay")
-                                        .appendQueryParameter("pa", upiId)
-                                        .appendQueryParameter("pn", propertyName)
-                                        .appendQueryParameter("am", amountPayableNow.toString())
-                                        .appendQueryParameter("cu", "INR")
-                                        .appendQueryParameter("tn", "PG Rent $monthLabel ($roomLabel)")
-                                        .build()
-                                    val intent = Intent(Intent.ACTION_VIEW, uri)
-                                    try {
-                                        context.startActivity(intent)
-                                    } catch (_: ActivityNotFoundException) {
-                                        Toast.makeText(
-                                            context,
-                                            "No UPI app found on this device. Enter your UTR below after paying.",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
+                                if (qrBitmap != null) {
+                                    Surface(
+                                        color = Color.White,
+                                        shape = RoundedCornerShape(14.dp),
+                                        shadowElevation = 1.dp
+                                    ) {
+                                        Image(
+                                            bitmap = qrBitmap.asImageBitmap(),
+                                            contentDescription = "UPI QR code to pay $propertyName",
+                                            filterQuality = FilterQuality.None,
+                                            modifier = Modifier
+                                                .size(184.dp)
+                                                .padding(8.dp)
+                                                .background(Color.White)
+                                        )
                                     }
                                 }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text("UPI App", style = MaterialTheme.typography.labelMedium)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Owner UPI ID",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = upiId,
+                                            fontFamily = DmMonoFontFamily,
+                                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            clipboardManager.setText(AnnotatedString(upiId))
+                                            Toast.makeText(context, "UPI ID copied", Toast.LENGTH_SHORT).show()
+                                        },
+                                        modifier = Modifier.testTag("copy_upi_id_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.ContentCopy,
+                                            contentDescription = "Copy UPI ID",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                FilledTonalButton(
+                                    onClick = {
+                                        val intent = Intent(Intent.ACTION_VIEW, upiUri)
+                                        try {
+                                            context.startActivity(intent)
+                                        } catch (_: ActivityNotFoundException) {
+                                            Toast.makeText(
+                                                context,
+                                                "No UPI app found on this device. Scan the QR or enter your UTR below.",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("open_upi_app_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Open UPI App", style = MaterialTheme.typography.labelMedium)
+                                }
                             }
+                        }
+                    } else {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "PG Owner hasn't added a UPI ID yet. Ask them to add one in Property Settings to generate your scannable QR code.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(12.dp)
+                            )
                         }
                     }
                 }

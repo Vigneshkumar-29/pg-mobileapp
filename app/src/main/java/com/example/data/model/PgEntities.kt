@@ -33,8 +33,37 @@ data class PgProfileEntity(
     val currencySymbol: String = "₹",
     val rentDueDay: Int = 5,
     val ownerPin: String = "1234",
-    val upiId: String = ""
-)
+    val upiId: String = "",
+    val lateFeeEnabled: Boolean = false,
+    val lateFeeGraceDays: Int = 3,
+    val lateFeeType: String = LateFeeType.FLAT.name,
+    val lateFeeAmount: Int = 100,
+    val themeMode: String = ThemeMode.SYSTEM.name
+) {
+    val lateFeeRuleType: LateFeeType get() = LateFeeType.fromName(lateFeeType)
+    val appThemeMode: ThemeMode get() = ThemeMode.fromName(themeMode)
+}
+
+enum class ThemeMode(val label: String) {
+    SYSTEM("System"),
+    LIGHT("Light"),
+    DARK("Dark");
+
+    companion object {
+        fun fromName(value: String): ThemeMode =
+            entries.firstOrNull { it.name == value } ?: SYSTEM
+    }
+}
+
+enum class LateFeeType(val label: String) {
+    FLAT("Flat Fee"),
+    PER_DAY("Per Day");
+
+    companion object {
+        fun fromName(value: String): LateFeeType =
+            entries.firstOrNull { it.name == value } ?: FLAT
+    }
+}
 
 @Entity(tableName = "rooms")
 data class RoomEntity(
@@ -84,7 +113,8 @@ data class RentRecordEntity(
     val billingMonth: String, // Format: "YYYY-MM"
     val baseRent: Int = 0,
     val electricityCharge: Int = 0,
-    val extraAdjustment: Int = 0, // Positive = late fee/extra, negative = deduction/cut
+    val extraAdjustment: Int = 0, // Positive = extra, negative = deduction/cut
+    val lateFeeApplied: Int = 0,
     val amountDue: Int,
     val amountPaid: Int = 0,
     val status: String = RentStatus.PENDING.name,
@@ -98,10 +128,10 @@ data class RentRecordEntity(
     val submittedAtMillis: Long? = null
 ) {
     val effectiveBaseRent: Int
-        get() = if (baseRent > 0) baseRent else (amountDue - electricityCharge - extraAdjustment).coerceAtLeast(0)
+        get() = if (baseRent > 0) baseRent else (amountDue - electricityCharge - extraAdjustment - lateFeeApplied).coerceAtLeast(0)
 
     val hasVariableCharges: Boolean
-        get() = electricityCharge != 0 || extraAdjustment != 0
+        get() = electricityCharge != 0 || extraAdjustment != 0 || lateFeeApplied != 0
 }
 
 @Entity(tableName = "move_out_notices")
@@ -238,10 +268,14 @@ data class RentRecordWithDetails(
     val tenantPhone: String,
     val roomNumber: String,
     val bedLabel: String,
-    val isTenantActive: Boolean
+    val isTenantActive: Boolean,
+    val overdueDays: Int = 0,
+    val suggestedLateFee: Int = 0
 ) {
     val balanceDue: Int get() = (record.amountDue - record.amountPaid).coerceAtLeast(0)
     val rentStatus: RentStatus get() = RentStatus.fromName(record.status)
+    val isOverdue: Boolean get() = overdueDays > 0 && rentStatus != RentStatus.PAID && rentStatus != RentStatus.VERIFYING
+    val pendingLateFeeDelta: Int get() = (suggestedLateFee - record.lateFeeApplied).coerceAtLeast(0)
 }
 
 data class DashboardSummary(
@@ -254,6 +288,9 @@ data class DashboardSummary(
     val collectedRent: Int = 0,
     val pendingRent: Int = 0,
     val pendingRentCount: Int = 0,
+    val overdueRentCount: Int = 0,
+    val overdueRentAmount: Int = 0,
+    val unappliedLateFeeCount: Int = 0,
     val pendingVerificationCount: Int = 0,
     val upcomingVacanciesCount: Int = 0,
     val unbilledActiveTenantsCount: Int = 0,

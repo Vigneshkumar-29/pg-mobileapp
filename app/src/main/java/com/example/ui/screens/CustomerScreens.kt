@@ -350,6 +350,9 @@ fun CustomerStayScreen(
                             if (currentRent.electricityCharge != 0) {
                                 add("Elec +${BillingMonthUtil.formatCurrency(currentRent.electricityCharge, currency)}")
                             }
+                            if (currentRent.lateFeeApplied > 0) {
+                                add("Late +${BillingMonthUtil.formatCurrency(currentRent.lateFeeApplied, currency)}")
+                            }
                             if (currentRent.extraAdjustment != 0) {
                                 val sign = if (currentRent.extraAdjustment > 0) "+" else "-"
                                 add("Adj $sign${BillingMonthUtil.formatCurrency(kotlin.math.abs(currentRent.extraAdjustment), currency)}")
@@ -718,7 +721,8 @@ fun CustomerRentScreen(
         balanceDue: Int,
         baseRent: Int,
         electricityCharge: Int,
-        extraAdjustment: Int
+        extraAdjustment: Int,
+        lateFeeApplied: Int
     ) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -833,6 +837,7 @@ fun CustomerRentScreen(
                                     tenant.monthlyRent,
                                     tenant.monthlyRent,
                                     0,
+                                    0,
                                     0
                                 )
                             },
@@ -866,7 +871,8 @@ fun CustomerRentScreen(
                             balance,
                             record.effectiveBaseRent,
                             record.electricityCharge,
-                            record.extraAdjustment
+                            record.extraAdjustment,
+                            record.lateFeeApplied
                         )
                     },
                     onShareReceipt = {
@@ -931,6 +937,9 @@ private fun CustomerRentReceiptCard(
                     add("Base ${BillingMonthUtil.formatCurrency(record.effectiveBaseRent, currencySymbol)}")
                     if (record.electricityCharge != 0) {
                         add("Elec +${BillingMonthUtil.formatCurrency(record.electricityCharge, currencySymbol)}")
+                    }
+                    if (record.lateFeeApplied > 0) {
+                        add("Late +${BillingMonthUtil.formatCurrency(record.lateFeeApplied, currencySymbol)}")
                     }
                     if (record.extraAdjustment != 0) {
                         val sign = if (record.extraAdjustment > 0) "+" else "-"
