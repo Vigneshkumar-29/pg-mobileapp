@@ -274,7 +274,7 @@ object PgBackupManager {
         id = o.optLong("id", 0L),
         rentRecordId = o.optLong("rentRecordId", 0L),
         tenantId = o.optLong("tenantId", 0L),
-        amount = o.optInt("amount", 0).coerceAtLeast(0),
+        amount = o.optInt("amount", 0),
         paymentMode = o.optString("paymentMode", "Migrated Payment"),
         paidAtMillis = o.optLong("paidAtMillis", 0L),
         referenceNote = o.optString("referenceNote", "")

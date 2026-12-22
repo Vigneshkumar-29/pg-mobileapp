@@ -155,6 +155,15 @@ data class PaymentEntity(
 )
 
 const val PAYMENT_MODE_DEPOSIT_DEDUCTION = "Deposit Deduction"
+const val PAYMENT_MODE_REVERSAL = "Reversal"
+
+fun reversalReferencePrefix(originalPaymentId: Long): String = "Reversal of #$originalPaymentId"
+
+fun parseReversedPaymentId(payment: PaymentEntity): Long? {
+    if (payment.paymentMode != PAYMENT_MODE_REVERSAL) return null
+    val match = Regex("^Reversal of #(\\d+)").find(payment.referenceNote.trim()) ?: return null
+    return match.groupValues.getOrNull(1)?.toLongOrNull()
+}
 
 @Entity(tableName = "move_out_notices")
 data class MoveOutNoticeEntity(

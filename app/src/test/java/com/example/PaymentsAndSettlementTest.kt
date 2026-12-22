@@ -8,7 +8,9 @@ import com.example.data.local.PgDatabase
 import com.example.data.model.MoveOutNoticeEntity
 import com.example.data.model.MoveOutStatus
 import com.example.data.model.PAYMENT_MODE_DEPOSIT_DEDUCTION
+import com.example.data.model.PAYMENT_MODE_REVERSAL
 import com.example.data.model.PaymentMode
+import com.example.data.model.parseReversedPaymentId
 import com.example.data.model.RentRecordEntity
 import com.example.data.model.RentStatus
 import com.example.data.model.RoomEntity
@@ -112,7 +114,7 @@ class PaymentsAndSettlementTest {
     }
 
     @Test
-    fun `recordRentPayment appends delta without duplicating rows and resets on zero`() = runTest {
+    fun `recordRentPayment is strictly additive and rejects non-positive amounts`() = runTest {
         val (roomId, tenant) = seedRoomAndTenant(monthlyRent = 12000)
         val recordId = db.pgDao().insertRentRecord(
             RentRecordEntity(
@@ -129,32 +131,116 @@ class PaymentsAndSettlementTest {
         rec = db.pgDao().getRentRecordById(recordId)!!
         assertEquals(5000, rec.amountPaid)
         assertEquals(RentStatus.PARTIAL.name, rec.status)
-        assertEquals(1, db.pgDao().getPaymentsForRentRecordOnce(recordId).size)
+        val firstRowId = db.pgDao().getPaymentsForRentRecordOnce(recordId).single().id
 
-        // Raising total to 12000 inserts a delta row of 7000
-        repo.recordRentPayment(rec, 12000, PaymentMode.CASH, "Settled balance")
+        // Entering 7000 adds a NEW payment of 7000 (total becomes 12000) and preserves earlier row
+        repo.recordRentPayment(rec, 7000, PaymentMode.CASH, "Balance settled")
         rec = db.pgDao().getRentRecordById(recordId)!!
         assertEquals(12000, rec.amountPaid)
         assertEquals(RentStatus.PAID.name, rec.status)
-        assertEquals(listOf(5000, 7000), db.pgDao().getPaymentsForRentRecordOnce(recordId).map { it.amount })
+        val rows = db.pgDao().getPaymentsForRentRecordOnce(recordId)
+        assertEquals(2, rows.size)
+        assertEquals(firstRowId, rows[0].id)
+        assertEquals(listOf(5000, 7000), rows.map { it.amount })
 
-        // Saving same total updates note without inserting a zero-amount row
-        repo.recordRentPayment(rec, 12000, PaymentMode.CASH, "Updated receipt note")
+        // Zero or negative amounts are rejected without deleting any payment rows
+        var zeroRejected = false
+        try {
+            repo.recordRentPayment(rec, 0, PaymentMode.UPI, "Invalid zero")
+        } catch (_: IllegalArgumentException) {
+            zeroRejected = true
+        }
+        assertTrue(zeroRejected)
+
+        var negativeRejected = false
+        try {
+            repo.recordRentPayment(rec, -1000, PaymentMode.UPI, "Invalid negative")
+        } catch (_: IllegalArgumentException) {
+            negativeRejected = true
+        }
+        assertTrue(negativeRejected)
         assertEquals(2, db.pgDao().getPaymentsForRentRecordOnce(recordId).size)
+        assertEquals(12000, db.pgDao().getTotalPaidForRentRecord(recordId))
+    }
 
-        // Downward correction keeps payments sum equal to amountPaid
-        repo.recordRentPayment(rec, 8000, PaymentMode.UPI, "Corrected entry")
-        rec = db.pgDao().getRentRecordById(recordId)!!
-        assertEquals(8000, rec.amountPaid)
-        assertEquals(RentStatus.PARTIAL.name, rec.status)
-        assertEquals(8000, db.pgDao().getTotalPaidForRentRecord(recordId))
+    @Test
+    fun `reversePayment preserves original row appends offsetting entry and blocks double reversal`() = runTest {
+        val (roomId, tenant) = seedRoomAndTenant(monthlyRent = 12000)
+        val recordId = db.pgDao().insertRentRecord(
+            RentRecordEntity(
+                tenantId = tenant.id,
+                roomId = roomId,
+                billingMonth = "2026-11",
+                baseRent = 12000,
+                amountDue = 12000
+            )
+        )
 
-        // Setting paid to zero clears all payment rows
-        repo.recordRentPayment(rec, 0, PaymentMode.UPI, "Reverted")
+        var rec = db.pgDao().getRentRecordById(recordId)!!
+        repo.recordRentPayment(rec, 5000, PaymentMode.UPI, "Advance")
         rec = db.pgDao().getRentRecordById(recordId)!!
-        assertEquals(0, rec.amountPaid)
-        assertEquals(RentStatus.PENDING.name, rec.status)
-        assertTrue(db.pgDao().getPaymentsForRentRecordOnce(recordId).isEmpty())
+        repo.recordRentPayment(rec, 7000, PaymentMode.CASH, "Balance")
+
+        val initialRows = db.pgDao().getPaymentsForRentRecordOnce(recordId)
+        val firstPayment = initialRows[0]
+        val secondPayment = initialRows[1]
+
+        // Reverse second payment -> bill returns to PARTIAL (5000 paid), original rows preserved
+        val afterFirstReverse = repo.reversePayment(secondPayment.id, "Duplicate entry").getOrThrow()
+        assertEquals(5000, afterFirstReverse.amountPaid)
+        assertEquals(RentStatus.PARTIAL.name, afterFirstReverse.status)
+        assertEquals(PaymentMode.UPI.label, afterFirstReverse.paymentMode)
+
+        val rowsAfterFirst = db.pgDao().getPaymentsForRentRecordOnce(recordId)
+        assertEquals(3, rowsAfterFirst.size)
+        assertTrue(rowsAfterFirst.any { it.id == secondPayment.id && it.amount == 7000 })
+        val reversalRow = rowsAfterFirst.last()
+        assertEquals(-7000, reversalRow.amount)
+        assertEquals(PAYMENT_MODE_REVERSAL, reversalRow.paymentMode)
+        assertEquals(secondPayment.id, parseReversedPaymentId(reversalRow))
+        assertTrue(reversalRow.referenceNote.contains("Duplicate entry"))
+
+        // Double reversal of same original payment fails cleanly
+        assertTrue(repo.reversePayment(secondPayment.id).isFailure)
+        // Reversing a reversal row fails cleanly
+        assertTrue(repo.reversePayment(reversalRow.id).isFailure)
+        assertEquals(3, db.pgDao().getPaymentsForRentRecordOnce(recordId).size)
+
+        // Reverse remaining payment -> bill returns to PENDING (0 paid), all 4 rows preserved
+        val afterSecondReverse = repo.reversePayment(firstPayment.id).getOrThrow()
+        assertEquals(0, afterSecondReverse.amountPaid)
+        assertEquals(RentStatus.PENDING.name, afterSecondReverse.status)
+        assertEquals(4, db.pgDao().getPaymentsForRentRecordOnce(recordId).size)
+
+        // Negative reversal rows round-trip cleanly through JSON backup v2
+        val json = repo.exportBackupJson()
+        val parsed = PgBackupManager.parse(json).getOrThrow()
+        assertEquals(4, parsed.payments.size)
+        assertTrue(parsed.payments.any { it.amount == -7000 && it.paymentMode == PAYMENT_MODE_REVERSAL })
+        repo.restoreBackup(parsed)
+        assertEquals(0, db.pgDao().getTotalPaidForRentRecord(recordId))
+        assertEquals(4, db.pgDao().getPaymentsForRentRecordOnce(recordId).size)
+    }
+
+    @Test
+    fun `createOrUpdateRentPaymentForTenant appends payment without deleting prior rows`() = runTest {
+        val (_, tenant) = seedRoomAndTenant(monthlyRent = 10000)
+
+        repo.createOrUpdateRentPaymentForTenant(tenant, "2026-12", 4000, PaymentMode.UPI, "Part 1")
+        repo.createOrUpdateRentPaymentForTenant(tenant, "2026-12", 6000, PaymentMode.CASH, "Part 2")
+
+        val bill = db.pgDao().getRentRecordsForMonthOnce("2026-12").single()
+        assertEquals(10000, bill.amountPaid)
+        assertEquals(RentStatus.PAID.name, bill.status)
+        assertEquals(listOf(4000, 6000), db.pgDao().getPaymentsForRentRecordOnce(bill.id).map { it.amount })
+
+        var rejected = false
+        try {
+            repo.createOrUpdateRentPaymentForTenant(tenant, "2026-12", 0, PaymentMode.CASH, "Zero")
+        } catch (_: IllegalArgumentException) {
+            rejected = true
+        }
+        assertTrue(rejected)
     }
 
     @Test
@@ -284,6 +370,65 @@ class PaymentsAndSettlementTest {
 
         val vacatedTenant = db.pgDao().getTenantById(tenant.id)!!
         assertFalse(vacatedTenant.isActive)
+    }
+
+    @Test
+    fun `move-out settlement caps rent plus other deductions at deposit and keeps remaining rent unpaid`() = runTest {
+        val (roomId, tenant) = seedRoomAndTenant(monthlyRent = 12000, securityDeposit = 20000)
+
+        val octBillId = db.pgDao().insertRentRecord(
+            RentRecordEntity(
+                tenantId = tenant.id,
+                roomId = roomId,
+                billingMonth = "2026-10",
+                baseRent = 12000,
+                amountDue = 12000,
+                status = RentStatus.PENDING.name
+            )
+        )
+        val novBillId = db.pgDao().insertRentRecord(
+            RentRecordEntity(
+                tenantId = tenant.id,
+                roomId = roomId,
+                billingMonth = "2026-11",
+                baseRent = 12000,
+                amountDue = 12000,
+                status = RentStatus.PENDING.name
+            )
+        )
+
+        val noticeId = repo.submitMoveOutNotice(
+            tenant = tenant,
+            roomNumber = "101",
+            plannedVacateDateMillis = System.currentTimeMillis() + 86_400_000L * 10,
+            reason = "Moving out"
+        ).getOrThrow()
+        val notice = repo.moveOutNotices.first().first { it.id == noticeId }
+        assertEquals(24000, notice.pendingRentDeducted)
+
+        // Caller tries to deduct full 24000 rent + 5000 other against a 20000 deposit
+        // Cap must restrict other=5000, rent=15000 (sum=20000), netRefund=0, remaining unpaid rent=9000
+        repo.settleMoveOutAndVacate(
+            notice = notice,
+            pendingRentDeducted = 24000,
+            otherDeductions = 5000,
+            deductionNote = "Deposit exhausted"
+        )
+
+        val octAfter = db.pgDao().getRentRecordById(octBillId)!!
+        val novAfter = db.pgDao().getRentRecordById(novBillId)!!
+        assertEquals(12000, octAfter.amountPaid)
+        assertEquals(RentStatus.PAID.name, octAfter.status)
+        assertEquals(3000, novAfter.amountPaid)
+        assertEquals(RentStatus.PARTIAL.name, novAfter.status)
+        assertEquals(9000, novAfter.amountDue - novAfter.amountPaid)
+
+        val settledNotice = repo.moveOutNotices.first().first { it.id == noticeId }
+        assertEquals(MoveOutStatus.SETTLED.name, settledNotice.status)
+        assertEquals(15000, settledNotice.pendingRentDeducted)
+        assertEquals(5000, settledNotice.otherDeductions)
+        assertEquals(0, settledNotice.netRefundAmount)
+        assertFalse(db.pgDao().getTenantById(tenant.id)!!.isActive)
     }
 
     @Test

@@ -374,13 +374,28 @@ class PgRepository(
         paymentMode: PaymentMode,
         note: String
     ) {
-        dao.setRentPaymentsToTotal(
-            record = record,
-            targetTotalPaid = amountReceived,
+        require(amountReceived > 0) { "Payment amount must be greater than zero." }
+        dao.recordPaymentForRentRecord(
+            recordId = record.id,
+            amount = amountReceived,
             paymentMode = paymentMode.label,
             paidAtMillis = System.currentTimeMillis(),
-            note = note
+            referenceNote = note,
+            clearSubmitted = true
         )
+    }
+
+    suspend fun reversePayment(
+        paymentId: Long,
+        reason: String = ""
+    ): Result<RentRecordEntity> {
+        return runCatching {
+            dao.reversePaymentById(
+                paymentId = paymentId,
+                reason = reason,
+                reversedAtMillis = System.currentTimeMillis()
+            ) ?: throw IllegalStateException("Rent record not found.")
+        }
     }
 
     suspend fun updateRentBillBreakdown(
@@ -543,12 +558,13 @@ class PgRepository(
         val existing = dao.getRentRecordsForMonthOnce(billingMonth)
             .firstOrNull { it.tenantId == tenant.id }
         val baseRecord = existing ?: createBillForTenant(tenant, billingMonth)
-        dao.setRentPaymentsToTotal(
-            record = baseRecord,
-            targetTotalPaid = amountReceived,
+        require(amountReceived > 0) { "Payment amount must be greater than zero." }
+        dao.addQuickPaymentForTenant(
+            baseRecord = baseRecord,
+            amount = amountReceived,
             paymentMode = paymentMode.label,
             paidAtMillis = System.currentTimeMillis(),
-            note = note
+            referenceNote = note
         )
     }
 

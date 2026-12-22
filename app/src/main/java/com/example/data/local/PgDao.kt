@@ -10,6 +10,7 @@ import androidx.room.Update
 import com.example.data.model.MaintenanceIssueEntity
 import com.example.data.model.MoveOutNoticeEntity
 import com.example.data.model.PAYMENT_MODE_DEPOSIT_DEDUCTION
+import com.example.data.model.PAYMENT_MODE_REVERSAL
 import com.example.data.model.PaymentEntity
 import com.example.data.model.PgProfileEntity
 import com.example.data.model.RentRecordEntity
@@ -17,6 +18,8 @@ import com.example.data.model.RentStatus
 import com.example.data.model.RoomEntity
 import com.example.data.model.TenantEntity
 import com.example.data.model.UserSessionEntity
+import com.example.data.model.parseReversedPaymentId
+import com.example.data.model.reversalReferencePrefix
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -118,6 +121,9 @@ interface PgDao {
     @Query("SELECT * FROM payments WHERE rentRecordId = :rentRecordId ORDER BY paidAtMillis ASC, id ASC")
     suspend fun getPaymentsForRentRecordOnce(rentRecordId: Long): List<PaymentEntity>
 
+    @Query("SELECT * FROM payments WHERE id = :paymentId LIMIT 1")
+    suspend fun getPaymentById(paymentId: Long): PaymentEntity?
+
     @Query("SELECT COALESCE(SUM(amount), 0) FROM payments WHERE rentRecordId = :rentRecordId")
     suspend fun getTotalPaidForRentRecord(rentRecordId: Long): Int
 
@@ -195,51 +201,70 @@ interface PgDao {
     }
 
     @Transaction
-    suspend fun setRentPaymentsToTotal(
-        record: RentRecordEntity,
-        targetTotalPaid: Int,
+    suspend fun addQuickPaymentForTenant(
+        baseRecord: RentRecordEntity,
+        amount: Int,
         paymentMode: String,
         paidAtMillis: Long,
-        note: String
-    ): RentRecordEntity {
-        val recordId = if (record.id == 0L) insertRentRecord(record.copy(amountPaid = 0)) else record.id
-        val current = getRentRecordById(recordId) ?: record.copy(id = recordId)
-        val currentTotal = getTotalPaidForRentRecord(recordId)
-        val clampedTarget = targetTotalPaid.coerceAtLeast(0)
-        val cleanNote = note.trim()
+        referenceNote: String
+    ): RentRecordEntity? {
+        val recordId = if (baseRecord.id == 0L) {
+            insertRentRecord(baseRecord.copy(amountPaid = 0))
+        } else {
+            baseRecord.id
+        }
+        return recordPaymentForRentRecord(
+            recordId = recordId,
+            amount = amount,
+            paymentMode = paymentMode,
+            paidAtMillis = paidAtMillis,
+            referenceNote = referenceNote,
+            clearSubmitted = true
+        )
+    }
 
-        when {
-            clampedTarget == 0 -> {
-                deletePaymentsForRentRecord(recordId)
-            }
-            clampedTarget > currentTotal -> {
-                insertPayment(
-                    PaymentEntity(
-                        rentRecordId = recordId,
-                        tenantId = current.tenantId,
-                        amount = clampedTarget - currentTotal,
-                        paymentMode = paymentMode,
-                        paidAtMillis = paidAtMillis,
-                        referenceNote = cleanNote
-                    )
-                )
-            }
-            clampedTarget < currentTotal -> {
-                deletePaymentsForRentRecord(recordId)
-                insertPayment(
-                    PaymentEntity(
-                        rentRecordId = recordId,
-                        tenantId = current.tenantId,
-                        amount = clampedTarget,
-                        paymentMode = paymentMode,
-                        paidAtMillis = paidAtMillis,
-                        referenceNote = cleanNote
-                    )
-                )
-            }
+    @Transaction
+    suspend fun reversePaymentById(
+        paymentId: Long,
+        reason: String,
+        reversedAtMillis: Long
+    ): RentRecordEntity? {
+        val original = getPaymentById(paymentId)
+            ?: throw IllegalArgumentException("Payment record not found.")
+        if (original.paymentMode == PAYMENT_MODE_REVERSAL || original.amount <= 0) {
+            throw IllegalStateException("Reversal entries cannot be reversed.")
+        }
+        val existingForBill = getPaymentsForRentRecordOnce(original.rentRecordId)
+        val alreadyReversed = existingForBill.any { parseReversedPaymentId(it) == original.id }
+        if (alreadyReversed) {
+            throw IllegalStateException("This payment has already been reversed.")
         }
 
-        val totalPaid = getTotalPaidForRentRecord(recordId)
+        val prefix = reversalReferencePrefix(original.id)
+        val cleanReason = reason.trim()
+        val note = if (cleanReason.isNotBlank()) {
+            "$prefix · $cleanReason"
+        } else {
+            "$prefix · ${original.paymentMode}"
+        }
+        insertPayment(
+            PaymentEntity(
+                rentRecordId = original.rentRecordId,
+                tenantId = original.tenantId,
+                amount = -original.amount,
+                paymentMode = PAYMENT_MODE_REVERSAL,
+                paidAtMillis = reversedAtMillis,
+                referenceNote = note
+            )
+        )
+
+        val current = getRentRecordById(original.rentRecordId) ?: return null
+        val updatedRows = getPaymentsForRentRecordOnce(original.rentRecordId)
+        val reversedIds = updatedRows.mapNotNull(::parseReversedPaymentId).toSet()
+        val lastActivePayment = updatedRows.lastOrNull {
+            it.amount > 0 && it.paymentMode != PAYMENT_MODE_REVERSAL && it.id !in reversedIds
+        }
+        val totalPaid = getTotalPaidForRentRecord(original.rentRecordId).coerceAtLeast(0)
         val newStatus = when {
             totalPaid >= current.amountDue -> RentStatus.PAID
             totalPaid > 0 -> RentStatus.PARTIAL
@@ -248,9 +273,8 @@ interface PgDao {
         val updated = current.copy(
             amountPaid = totalPaid,
             status = newStatus.name,
-            paymentMode = if (totalPaid > 0) paymentMode else "",
-            paidDateMillis = if (totalPaid > 0) paidAtMillis else null,
-            note = cleanNote,
+            paymentMode = lastActivePayment?.paymentMode.orEmpty(),
+            paidDateMillis = lastActivePayment?.paidAtMillis,
             submittedAmount = 0,
             submittedMode = "",
             submittedRef = "",
@@ -268,9 +292,11 @@ interface PgDao {
         deductionNote: String,
         settledAtMillis: Long
     ) {
-        val safePending = pendingRentDeducted.coerceAtLeast(0)
-        val safeOther = otherDeductions.coerceAtLeast(0)
-        val netRefund = (notice.depositHeld - safePending - safeOther).coerceAtLeast(0)
+        val deposit = notice.depositHeld.coerceAtLeast(0)
+        val safeOther = otherDeductions.coerceIn(0, deposit)
+        val maxRentDeduction = (deposit - safeOther).coerceAtLeast(0)
+        val safePending = pendingRentDeducted.coerceIn(0, maxRentDeduction)
+        val netRefund = (deposit - safePending - safeOther).coerceAtLeast(0)
         val cleanNote = deductionNote.trim()
         val paymentRef = cleanNote.ifBlank { "Security deposit deduction on move-out" }
 

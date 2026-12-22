@@ -591,6 +591,25 @@ private fun CustomerMoveOutCard(
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
+                        if (notice.moveOutStatus == MoveOutStatus.SETTLED && pendingBalance > 0) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Amount Still Owed",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                                Text(
+                                    text = BillingMonthUtil.formatCurrency(pendingBalance, currencySymbol),
+                                    fontFamily = DmMonoFontFamily,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.testTag("customer_moveout_still_owed_text")
+                                )
+                            }
+                        }
                     }
                 }
                 if (notice.moveOutStatus == MoveOutStatus.REQUESTED) {

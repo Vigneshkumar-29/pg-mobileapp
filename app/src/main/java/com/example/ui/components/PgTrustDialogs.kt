@@ -510,13 +510,20 @@ fun SettleMoveOutDialog(
     onApproveOnly: () -> Unit,
     onSettleAndVacate: (pendingRentDeducted: Int, otherDeductions: Int, deductionNote: String) -> Unit
 ) {
-    var pendingRentText by remember { mutableStateOf(currentPendingRent.toString()) }
+    val deposit = notice.depositHeld.coerceAtLeast(0)
+    var pendingRentText by remember {
+        mutableStateOf(currentPendingRent.coerceAtMost(deposit).toString())
+    }
     var otherDeductionsText by remember { mutableStateOf("0") }
     var deductionNote by remember { mutableStateOf(notice.deductionNote) }
 
     val pendingVal = pendingRentText.toIntOrNull() ?: 0
     val otherVal = otherDeductionsText.toIntOrNull() ?: 0
-    val netRefund = (notice.depositHeld - pendingVal - otherVal).coerceAtLeast(0)
+    val totalDeductions = pendingVal + otherVal
+    val exceedsDeposit = totalDeductions > deposit
+    val maxRentAllowed = (deposit - otherVal).coerceAtLeast(0)
+    val netRefund = (deposit - totalDeductions).coerceAtLeast(0)
+    val remainingRentOwed = (currentPendingRent - pendingVal).coerceAtLeast(0)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -612,16 +619,37 @@ fun SettleMoveOutDialog(
                 ) {
                     Text("Security Deposit Held", style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        BillingMonthUtil.formatCurrency(notice.depositHeld, currencySymbol),
+                        BillingMonthUtil.formatCurrency(deposit, currencySymbol),
                         fontFamily = DmMonoFontFamily,
                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold)
                     )
+                }
+
+                if (currentPendingRent > 0) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Total Unpaid Rent", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            BillingMonthUtil.formatCurrency(currentPendingRent, currencySymbol),
+                            fontFamily = DmMonoFontFamily,
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
 
                 OutlinedTextField(
                     value = pendingRentText,
                     onValueChange = { pendingRentText = it.filter { ch -> ch.isDigit() } },
                     label = { Text("Deduct Pending Rent / Utility ($currencySymbol)") },
+                    supportingText = if (currentPendingRent > maxRentAllowed || exceedsDeposit) {
+                        {
+                            Text("Max rent deductible from deposit: ${BillingMonthUtil.formatCurrency(maxRentAllowed, currencySymbol)}")
+                        }
+                    } else null,
+                    isError = exceedsDeposit,
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier
@@ -633,12 +661,22 @@ fun SettleMoveOutDialog(
                     value = otherDeductionsText,
                     onValueChange = { otherDeductionsText = it.filter { ch -> ch.isDigit() } },
                     label = { Text("Cleaning / Damage Deductions ($currencySymbol)") },
+                    isError = exceedsDeposit,
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("settle_other_deductions_input")
                 )
+
+                if (exceedsDeposit) {
+                    Text(
+                        text = "Total deductions (${BillingMonthUtil.formatCurrency(totalDeductions, currencySymbol)}) cannot exceed the deposit (${BillingMonthUtil.formatCurrency(deposit, currencySymbol)}).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("settle_deduction_error_text")
+                    )
+                }
 
                 OutlinedTextField(
                     value = deductionNote,
@@ -655,32 +693,59 @@ fun SettleMoveOutDialog(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text(
+                                    text = "Net Refund Payable",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Text(
+                                    text = "Frees the bed immediately",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                             Text(
-                                text = "Net Refund Payable",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                            Text(
-                                text = "Frees the bed immediately",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = BillingMonthUtil.formatCurrency(netRefund, currencySymbol),
+                                fontFamily = DmMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 20.sp,
+                                color = MaterialTheme.colorScheme.primary
                             )
                         }
-                        Text(
-                            text = BillingMonthUtil.formatCurrency(netRefund, currencySymbol),
-                            fontFamily = DmMonoFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 20.sp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                        if (!exceedsDeposit && remainingRentOwed > 0) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Tenant still owes (kept unpaid)",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = BillingMonthUtil.formatCurrency(remainingRentOwed, currencySymbol),
+                                    fontFamily = DmMonoFontFamily,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.testTag("settle_tenant_still_owes_text")
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -688,6 +753,7 @@ fun SettleMoveOutDialog(
         confirmButton = {
             Button(
                 onClick = { onSettleAndVacate(pendingVal, otherVal, deductionNote.trim()) },
+                enabled = !exceedsDeposit,
                 modifier = Modifier.testTag("confirm_settle_moveout_button")
             ) {
                 Text("Settle & Vacate")

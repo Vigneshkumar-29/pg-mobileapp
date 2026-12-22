@@ -837,15 +837,35 @@ class PgViewModel(
         paymentMode: PaymentMode,
         note: String
     ) {
+        if (amountReceived <= 0) {
+            _snackbarMessages.tryEmit("Enter a payment amount greater than zero")
+            return
+        }
         viewModelScope.launch {
             repository.recordRentPayment(record, amountReceived, paymentMode, note)
-            _snackbarMessages.tryEmit("Payment updated")
+            _snackbarMessages.tryEmit("Payment added")
+        }
+    }
+
+    fun reversePayment(paymentId: Long, reason: String = "") {
+        viewModelScope.launch {
+            val result = repository.reversePayment(paymentId, reason)
+            result.onSuccess {
+                _snackbarMessages.tryEmit("Payment reversed")
+            }.onFailure { err ->
+                _snackbarMessages.tryEmit(err.message ?: "Unable to reverse payment")
+            }
         }
     }
 
     fun markRentPaidInFull(record: RentRecordEntity, paymentMode: PaymentMode = PaymentMode.UPI) {
+        val remainingBalance = (record.amountDue - record.amountPaid).coerceAtLeast(0)
+        if (remainingBalance <= 0) {
+            _snackbarMessages.tryEmit("This bill is already paid in full")
+            return
+        }
         viewModelScope.launch {
-            repository.recordRentPayment(record, record.amountDue, paymentMode, record.note)
+            repository.recordRentPayment(record, remainingBalance, paymentMode, record.note)
             _snackbarMessages.tryEmit("Marked as paid in full")
         }
     }
@@ -856,6 +876,10 @@ class PgViewModel(
         paymentMode: PaymentMode,
         note: String
     ) {
+        if (amountReceived <= 0) {
+            _snackbarMessages.tryEmit("Enter a payment amount greater than zero")
+            return
+        }
         viewModelScope.launch {
             repository.createOrUpdateRentPaymentForTenant(
                 tenant = tenant,
@@ -864,7 +888,7 @@ class PgViewModel(
                 paymentMode = paymentMode,
                 note = note
             )
-            _snackbarMessages.tryEmit("Rent recorded for ${tenant.fullName}")
+            _snackbarMessages.tryEmit("Payment recorded for ${tenant.fullName}")
         }
     }
 

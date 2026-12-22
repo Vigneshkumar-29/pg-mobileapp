@@ -88,6 +88,7 @@ import com.example.ui.screens.RoomsScreen
 import com.example.ui.screens.TenantsScreen
 import com.example.ui.theme.EditorialHoney
 import com.example.ui.theme.EditorialInk
+import com.example.ui.util.BillingMonthUtil
 import com.example.ui.viewmodel.PgUiState
 import com.example.ui.viewmodel.PgViewModel
 import com.example.ui.viewmodel.RentFilter
@@ -690,18 +691,26 @@ private fun OwnerPortalShell(
         )
     }
 
-    paymentDialogRecord?.let { recordDetails ->
+    var confirmReversePayment by remember { mutableStateOf<com.example.data.model.PaymentEntity?>(null) }
+
+    paymentDialogRecord?.let { selectedDetails ->
+        val liveRecord = uiState.allRentRecords.firstOrNull { it.id == selectedDetails.record.id } ?: selectedDetails.record
+        val billPayments = uiState.payments
+            .filter { it.rentRecordId == liveRecord.id }
+            .sortedWith(compareByDescending<com.example.data.model.PaymentEntity> { it.paidAtMillis }.thenByDescending { it.id })
         RecordPaymentDialog(
-            tenantName = recordDetails.tenantName,
-            roomNumber = recordDetails.roomNumber,
-            amountDue = recordDetails.record.amountDue,
-            currentAmountPaid = recordDetails.record.amountPaid,
-            initialModeLabel = recordDetails.record.paymentMode,
-            initialNote = recordDetails.record.note,
+            tenantName = selectedDetails.tenantName,
+            roomNumber = selectedDetails.roomNumber,
+            amountDue = liveRecord.amountDue,
+            currentAmountPaid = liveRecord.amountPaid,
+            initialModeLabel = liveRecord.paymentMode,
+            initialNote = liveRecord.note,
             currencySymbol = uiState.profile.currencySymbol,
+            existingPayments = billPayments,
+            onReversePayment = { payment -> confirmReversePayment = payment },
             onDismiss = { paymentDialogRecord = null },
             onConfirm = { amount, mode, note ->
-                viewModel.recordRentPayment(recordDetails.record, amount, mode, note)
+                viewModel.recordRentPayment(liveRecord, amount, mode, note)
                 paymentDialogRecord = null
             }
         )
@@ -709,18 +718,49 @@ private fun OwnerPortalShell(
 
     quickPaymentTenant?.let { tenant ->
         val roomNum = uiState.rooms.firstOrNull { it.room.id == tenant.roomId }?.room?.roomNumber ?: "-"
+        val existingBill = uiState.allRentRecords.firstOrNull {
+            it.tenantId == tenant.id && it.billingMonth == uiState.selectedBillingMonth
+        }
+        val effectiveDue = existingBill?.amountDue ?: BillingMonthUtil.calculateRentForMonth(
+            monthlyRent = tenant.monthlyRent,
+            billingMonth = uiState.selectedBillingMonth,
+            checkInDateMillis = tenant.checkInDateMillis
+        ).baseRent
+        val effectivePaid = existingBill?.amountPaid ?: 0
+        val billPayments = existingBill?.let { bill ->
+            uiState.payments
+                .filter { it.rentRecordId == bill.id }
+                .sortedWith(compareByDescending<com.example.data.model.PaymentEntity> { it.paidAtMillis }.thenByDescending { it.id })
+        }.orEmpty()
         RecordPaymentDialog(
             tenantName = tenant.fullName,
             roomNumber = roomNum,
-            amountDue = tenant.monthlyRent,
-            currentAmountPaid = 0,
-            initialModeLabel = "",
-            initialNote = "",
+            amountDue = effectiveDue,
+            currentAmountPaid = effectivePaid,
+            initialModeLabel = existingBill?.paymentMode.orEmpty(),
+            initialNote = existingBill?.note.orEmpty(),
             currencySymbol = uiState.profile.currencySymbol,
+            existingPayments = billPayments,
+            onReversePayment = if (existingBill != null) ({ payment -> confirmReversePayment = payment }) else null,
             onDismiss = { quickPaymentTenant = null },
             onConfirm = { amount, mode, note ->
                 viewModel.recordQuickTenantRent(tenant, amount, mode, note)
                 quickPaymentTenant = null
+            }
+        )
+    }
+
+    confirmReversePayment?.let { payment ->
+        ConfirmActionDialog(
+            title = "Reverse Payment?",
+            message = "This keeps the original ${BillingMonthUtil.formatCurrency(payment.amount, uiState.profile.currencySymbol)} (${payment.paymentMode}) payment in history and adds an offsetting reversal entry. The bill balance will update automatically.",
+            confirmLabel = "Reverse Payment",
+            isDestructive = true,
+            confirmTestTag = "confirm_reverse_payment_button",
+            onDismiss = { confirmReversePayment = null },
+            onConfirm = {
+                viewModel.reversePayment(payment.id)
+                confirmReversePayment = null
             }
         )
     }

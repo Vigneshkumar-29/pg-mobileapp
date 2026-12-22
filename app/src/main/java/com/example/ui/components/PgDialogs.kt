@@ -27,16 +27,20 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -46,6 +50,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -70,13 +75,18 @@ import com.example.data.model.IdProofType
 import com.example.data.model.IssueCategory
 import com.example.data.model.IssuePriority
 import com.example.data.model.MaintenanceIssueEntity
+import com.example.data.model.PAYMENT_MODE_REVERSAL
+import com.example.data.model.PaymentEntity
 import com.example.data.model.PaymentMode
 import com.example.data.model.RoomEntity
 import com.example.data.model.RoomWithOccupancy
 import com.example.data.model.TenantEntity
+import com.example.data.model.parseReversedPaymentId
 import com.example.ui.theme.DmMonoFontFamily
 import com.example.ui.util.BillingMonthUtil
 import com.example.ui.util.UpiQrUtil
+import java.util.Calendar
+import java.util.TimeZone
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -316,9 +326,69 @@ fun TenantFormDialog(
         mutableStateOf(initialTenant?.idProofType ?: IdProofType.AADHAAR.label)
     }
     var idProofNumber by remember { mutableStateOf(initialTenant?.idProofNumber ?: "") }
+    var checkInDateMillis by remember {
+        mutableStateOf(initialTenant?.checkInDateMillis ?: System.currentTimeMillis())
+    }
+    var showCheckInDatePicker by remember { mutableStateOf(false) }
     var emergencyContact by remember { mutableStateOf(initialTenant?.emergencyContact ?: "") }
     var notes by remember { mutableStateOf(initialTenant?.notes ?: "") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    val previewRent = monthlyRentText.toIntOrNull() ?: 0
+    val checkInMonthKey = remember(checkInDateMillis) {
+        BillingMonthUtil.monthKeyFromMillis(checkInDateMillis)
+    }
+    val proratedPreview = remember(initialTenant, previewRent, checkInMonthKey, checkInDateMillis) {
+        if (initialTenant == null && previewRent > 0) {
+            BillingMonthUtil.calculateRentForMonth(previewRent, checkInMonthKey, checkInDateMillis)
+        } else null
+    }
+
+    if (showCheckInDatePicker) {
+        val initialUtcMillis = remember(checkInDateMillis) {
+            val local = Calendar.getInstance().apply { timeInMillis = checkInDateMillis }
+            Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+                clear()
+                set(local.get(Calendar.YEAR), local.get(Calendar.MONTH), local.get(Calendar.DAY_OF_MONTH))
+            }.timeInMillis
+        }
+        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initialUtcMillis)
+        DatePickerDialog(
+            onDismissRequest = { showCheckInDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        datePickerState.selectedDateMillis?.let { selectedUtc ->
+                            val utc = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+                                timeInMillis = selectedUtc
+                            }
+                            checkInDateMillis = Calendar.getInstance().apply {
+                                clear()
+                                set(
+                                    utc.get(Calendar.YEAR),
+                                    utc.get(Calendar.MONTH),
+                                    utc.get(Calendar.DAY_OF_MONTH),
+                                    10,
+                                    0
+                                )
+                            }.timeInMillis
+                        }
+                        showCheckInDatePicker = false
+                    },
+                    modifier = Modifier.testTag("confirm_checkin_date_button")
+                ) {
+                    Text(stringResource(R.string.action_save))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCheckInDatePicker = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -453,6 +523,58 @@ fun TenantFormDialog(
                         modifier = Modifier.fillMaxWidth()
                     )
 
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Surface(
+                            onClick = { showCheckInDatePicker = true },
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            color = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("tenant_checkin_date_button")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text(
+                                        text = "Check-in Date",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = BillingMonthUtil.formatDate(checkInDateMillis),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Filled.CalendarMonth,
+                                    contentDescription = "Select check-in date",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                        if (proratedPreview != null) {
+                            val monthLabel = BillingMonthUtil.formatMonthLabel(checkInMonthKey)
+                            val previewText = if (proratedPreview.isProrated) {
+                                "First month ($monthLabel) pro-rated: ${BillingMonthUtil.formatCurrency(proratedPreview.baseRent, currencySymbol)} (${proratedPreview.billableDays}/${proratedPreview.totalDays} days)"
+                            } else {
+                                "First month ($monthLabel): Full rent ${BillingMonthUtil.formatCurrency(proratedPreview.baseRent, currencySymbol)}"
+                            }
+                            Text(
+                                text = previewText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.testTag("tenant_prorated_preview_text")
+                            )
+                        }
+                    }
+
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
                             text = stringResource(R.string.label_id_proof_type),
@@ -557,7 +679,7 @@ fun TenantFormDialog(
                                     idProofNumber = idProofNumber.trim(),
                                     monthlyRent = rent,
                                     securityDeposit = deposit,
-                                    checkInDateMillis = initialTenant?.checkInDateMillis ?: System.currentTimeMillis(),
+                                    checkInDateMillis = checkInDateMillis,
                                     checkOutDateMillis = initialTenant?.checkOutDateMillis,
                                     isActive = initialTenant?.isActive ?: true,
                                     notes = notes.trim()
@@ -589,17 +711,25 @@ fun RecordPaymentDialog(
     initialModeLabel: String,
     initialNote: String,
     currencySymbol: String,
+    existingPayments: List<PaymentEntity> = emptyList(),
+    onReversePayment: ((PaymentEntity) -> Unit)? = null,
     onDismiss: () -> Unit,
-    onConfirm: (amountPaid: Int, mode: PaymentMode, note: String) -> Unit
+    onConfirm: (newPaymentAmount: Int, mode: PaymentMode, note: String) -> Unit
 ) {
-    val defaultAmount = if (currentAmountPaid > 0) currentAmountPaid else amountDue
-    var amountText by remember { mutableStateOf(defaultAmount.toString()) }
+    val balanceDue = (amountDue - currentAmountPaid).coerceAtLeast(0)
+    var amountText by remember(balanceDue) {
+        mutableStateOf(if (balanceDue > 0) balanceDue.toString() else "")
+    }
     var selectedMode by remember {
         mutableStateOf(
             PaymentMode.entries.firstOrNull { it.label == initialModeLabel } ?: PaymentMode.UPI
         )
     }
-    var note by remember { mutableStateOf(initialNote) }
+    var note by remember { mutableStateOf("") }
+    val parsedAmount = amountText.toIntOrNull() ?: 0
+    val reversedPaymentIds = remember(existingPayments) {
+        existingPayments.mapNotNull(::parseReversedPaymentId).toSet()
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -618,19 +748,56 @@ fun RecordPaymentDialog(
         },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    text = "Total Rent Due: ${BillingMonthUtil.formatCurrency(amountDue, currencySymbol)}",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.primary
-                )
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Text("Bill Due", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                BillingMonthUtil.formatCurrency(amountDue, currencySymbol),
+                                fontFamily = DmMonoFontFamily,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Paid", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                BillingMonthUtil.formatCurrency(currentAmountPaid, currencySymbol),
+                                fontFamily = DmMonoFontFamily,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text("Balance", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                BillingMonthUtil.formatCurrency(balanceDue, currencySymbol),
+                                fontFamily = DmMonoFontFamily,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
 
                 OutlinedTextField(
                     value = amountText,
                     onValueChange = { amountText = it.filter { ch -> ch.isDigit() } },
-                    label = { Text("${stringResource(R.string.label_amount_paid)} ($currencySymbol)") },
+                    label = { Text("New Payment Amount ($currencySymbol)") },
+                    supportingText = { Text("Added as a new payment entry; earlier payments are kept.") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier
@@ -638,22 +805,22 @@ fun RecordPaymentDialog(
                         .testTag("payment_amount_input")
                 )
 
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = amountText.toIntOrNull() == amountDue,
-                        onClick = { amountText = amountDue.toString() },
-                        label = { Text("Full (${BillingMonthUtil.formatCurrency(amountDue, currencySymbol)})") }
-                    )
-                    FilterChip(
-                        selected = amountText.toIntOrNull() == amountDue / 2,
-                        onClick = { amountText = (amountDue / 2).toString() },
-                        label = { Text("50%") }
-                    )
-                    FilterChip(
-                        selected = amountText.toIntOrNull() == 0,
-                        onClick = { amountText = "0" },
-                        label = { Text("Mark Unpaid") }
-                    )
+                if (balanceDue > 0) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = parsedAmount == balanceDue,
+                            onClick = { amountText = balanceDue.toString() },
+                            label = { Text("Balance (${BillingMonthUtil.formatCurrency(balanceDue, currencySymbol)})") }
+                        )
+                        if (balanceDue >= 2) {
+                            val halfBalance = balanceDue / 2
+                            FilterChip(
+                                selected = parsedAmount == halfBalance,
+                                onClick = { amountText = halfBalance.toString() },
+                                label = { Text("50% (${BillingMonthUtil.formatCurrency(halfBalance, currencySymbol)})") }
+                            )
+                        }
+                    }
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -682,17 +849,74 @@ fun RecordPaymentDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                if (existingPayments.isNotEmpty()) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Text(
+                        text = "Payment History (${existingPayments.size})",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        existingPayments.forEach { payment ->
+                            val isReversal = payment.paymentMode == PAYMENT_MODE_REVERSAL || payment.amount < 0
+                            val isAlreadyReversed = payment.id in reversedPaymentIds
+                            val sign = if (payment.amount >= 0) "+" else "-"
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "$sign${BillingMonthUtil.formatCurrency(kotlin.math.abs(payment.amount), currencySymbol)} · ${payment.paymentMode}",
+                                            fontFamily = DmMonoFontFamily,
+                                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                                            color = if (isReversal) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = BillingMonthUtil.formatDate(payment.paidAtMillis) +
+                                                if (payment.referenceNote.isNotBlank()) " · ${payment.referenceNote}" else "",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (!isReversal && !isAlreadyReversed && onReversePayment != null) {
+                                        TextButton(
+                                            onClick = { onReversePayment(payment) },
+                                            modifier = Modifier.testTag("reverse_payment_button_${payment.id}")
+                                        ) {
+                                            Text("Reverse", color = MaterialTheme.colorScheme.error)
+                                        }
+                                    } else if (isAlreadyReversed) {
+                                        Text(
+                                            text = "Reversed",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 8.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
             Button(
-                onClick = {
-                    val paid = amountText.toIntOrNull() ?: 0
-                    onConfirm(paid, selectedMode, note)
-                },
+                onClick = { onConfirm(parsedAmount, selectedMode, note) },
+                enabled = parsedAmount > 0,
                 modifier = Modifier.testTag("confirm_payment_button")
             ) {
-                Text(stringResource(R.string.action_save))
+                Text("Add Payment")
             }
         },
         dismissButton = {
