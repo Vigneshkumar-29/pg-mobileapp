@@ -116,7 +116,7 @@ object PgBackupManager {
         ownerPin = o.optString("ownerPin", "1234").ifBlank { "1234" },
         upiId = o.optString("upiId", ""),
         lateFeeEnabled = o.optBoolean("lateFeeEnabled", false),
-        lateFeeGraceDays = o.optInt("lateFeeGraceDays", 3).coerceIn(0, 20),
+        lateFeeGraceDays = o.optInt("lateFeeGraceDays", 3).coerceIn(0, 30),
         lateFeeType = LateFeeType.fromName(o.optString("lateFeeType", LateFeeType.FLAT.name)).name,
         lateFeeAmount = o.optInt("lateFeeAmount", 100).coerceAtLeast(0),
         themeMode = ThemeMode.fromName(o.optString("themeMode", ThemeMode.SYSTEM.name)).name

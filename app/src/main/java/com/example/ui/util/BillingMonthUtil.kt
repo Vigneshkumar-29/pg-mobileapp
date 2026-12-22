@@ -77,19 +77,6 @@ object BillingMonthUtil {
         }
     }
 
-    fun todayDayOfWeek(): Int {
-        return when (Calendar.getInstance().get(Calendar.DAY_OF_WEEK)) {
-            Calendar.MONDAY -> 1
-            Calendar.TUESDAY -> 2
-            Calendar.WEDNESDAY -> 3
-            Calendar.THURSDAY -> 4
-            Calendar.FRIDAY -> 5
-            Calendar.SATURDAY -> 6
-            Calendar.SUNDAY -> 7
-            else -> 1
-        }
-    }
-
     /**
      * Returns how many calendar days past the billing month's rentDueDay today is.
      * Returns 0 if today is on or before the due date.

@@ -1,7 +1,6 @@
 package com.example.ui.components
 
-import android.content.Intent
-import android.net.Uri
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -55,6 +54,7 @@ import com.example.data.model.TenantEntity
 import com.example.data.model.TenantWithDetails
 import com.example.ui.theme.DmMonoFontFamily
 import com.example.ui.util.BillingMonthUtil
+import com.example.ui.util.ShareReceiptUtil
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -117,6 +117,7 @@ fun RoomDetailSheet(
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -179,6 +180,7 @@ fun RoomDetailSheet(
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
@@ -341,10 +343,7 @@ fun TenantDetailSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Button(
-                    onClick = {
-                        val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${tenant.phone}"))
-                        context.startActivity(intent)
-                    },
+                    onClick = { ShareReceiptUtil.dialPhoneSafely(context, tenant.phone) },
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -366,6 +365,7 @@ fun TenantDetailSheet(
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -410,6 +410,7 @@ fun TenantDetailSheet(
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -450,7 +451,7 @@ fun TenantDetailSheet(
                 ) {
                     Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Edit")
+                    Text("Edit", maxLines = 1, softWrap = false)
                 }
                 if (tenant.isActive) {
                     OutlinedButton(
@@ -459,7 +460,7 @@ fun TenantDetailSheet(
                     ) {
                         Icon(Icons.Filled.Logout, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Vacate")
+                        Text("Vacate", maxLines = 1, softWrap = false)
                     }
                 }
                 OutlinedButton(
@@ -469,7 +470,7 @@ fun TenantDetailSheet(
                 ) {
                     Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Delete")
+                    Text("Delete", maxLines = 1, softWrap = false)
                 }
             }
         }

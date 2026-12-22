@@ -10,7 +10,7 @@
 
     <!-- Overview -->
     <string name="default_pg_name">My PG Residence</string>
-    <string name="default_pg_address">Tap settings to add address &amp; contact</string>
+    <string name="default_pg_address">Tap profile icon to add address &amp; contact</string>
     <string name="occupancy_title">Bed Occupancy</string>
     <string name="rent_collection_title">Rent Collection</string>
     <string name="quick_actions_title">Quick Actions</string>
@@ -102,7 +102,7 @@
     <string name="owner_login_title">Owner Workspace</string>
     <string name="owner_login_desc">Manage rooms, check-ins, monthly rent &amp; UTR verification, move-outs, and complaints.</string>
     <string name="owner_pin_label">4-Digit Owner PIN</string>
-    <string name="owner_pin_hint">Default PIN is 1234 (changeable in Property Settings)</string>
+    <string name="owner_pin_hint">Default PIN is 1234 (changeable in Profile &amp; Settings)</string>
     <string name="btn_sign_in_owner">Sign In as Owner</string>
     <string name="customer_login_title">Resident Portal</string>
     <string name="customer_login_desc">Check your room &amp; rent bills, submit payments for verification, file move-out notices, and track complaints.</string>
@@ -132,6 +132,7 @@
     <string name="action_share_qr_poster">Share QR Poster</string>
     <string name="action_share_pass">Share Pass</string>
     <string name="action_change_pin">Change PIN</string>
+    <string name="action_reset_demo_data">Reset Demo Data</string>
     <string name="appearance_title">Appearance</string>
     <string name="offline_mode_footer">NestPG · Offline Local Mode</string>
 

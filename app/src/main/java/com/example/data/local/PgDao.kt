@@ -98,6 +98,9 @@ interface PgDao {
     @Query("DELETE FROM rent_records WHERE tenantId = :tenantId")
     suspend fun deleteRentRecordsForTenant(tenantId: Long)
 
+    @Query("UPDATE rent_records SET roomId = :roomId WHERE tenantId = :tenantId AND status != 'PAID'")
+    suspend fun updateRoomForUnpaidRentRecords(tenantId: Long, roomId: Long)
+
     // Maintenance Issues
     @Query("SELECT * FROM maintenance_issues ORDER BY CASE status WHEN 'OPEN' THEN 0 WHEN 'IN_PROGRESS' THEN 1 ELSE 2 END, CASE priority WHEN 'URGENT' THEN 0 WHEN 'MEDIUM' THEN 1 ELSE 2 END, createdAtMillis DESC")
     fun observeAllIssues(): Flow<List<MaintenanceIssueEntity>>
@@ -123,6 +126,15 @@ interface PgDao {
 
     @Update
     suspend fun updateMoveOutNotice(notice: MoveOutNoticeEntity)
+
+    @Query("DELETE FROM move_out_notices WHERE tenantId = :tenantId")
+    suspend fun deleteMoveOutNoticesForTenant(tenantId: Long)
+
+    @Query("UPDATE move_out_notices SET roomId = :roomId, roomNumberLabel = :roomNumberLabel WHERE tenantId = :tenantId AND status IN ('REQUESTED', 'APPROVED')")
+    suspend fun updateRoomForActiveMoveOutNotice(tenantId: Long, roomId: Long, roomNumberLabel: String)
+
+    @Query("UPDATE maintenance_issues SET raisedByTenantId = NULL WHERE raisedByTenantId = :tenantId")
+    suspend fun unlinkIssuesForTenant(tenantId: Long)
 
     @Query("SELECT * FROM rent_records WHERE tenantId = :tenantId")
     suspend fun getRentRecordsForTenantOnce(tenantId: Long): List<RentRecordEntity>

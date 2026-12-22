@@ -1,16 +1,27 @@
 package com.example.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -21,10 +32,24 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Apartment
 import androidx.compose.material.icons.filled.Bed
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Cancel
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.EventAvailable
+import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.PriorityHigh
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SettingsBrightness
+import androidx.compose.material.icons.filled.Timelapse
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.outlined.Bed
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
@@ -38,7 +63,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -64,23 +92,175 @@ import com.example.ui.theme.DmMonoFontFamily
 import com.example.ui.theme.LocalNestPgDarkTheme
 import com.example.ui.theme.StatusDueContainerDark
 import com.example.ui.theme.StatusDueContainerLight
+import com.example.ui.theme.StatusDueContentDark
 import com.example.ui.theme.StatusDueRed
 import com.example.ui.theme.StatusInProgressBlue
 import com.example.ui.theme.StatusInProgressContainerDark
 import com.example.ui.theme.StatusInProgressContainerLight
+import com.example.ui.theme.StatusInProgressContentDark
 import com.example.ui.theme.StatusPaidContainerDark
 import com.example.ui.theme.StatusPaidContainerLight
+import com.example.ui.theme.StatusPaidContentDark
 import com.example.ui.theme.StatusPaidGreen
 import com.example.ui.theme.StatusPartialAmber
 import com.example.ui.theme.StatusPartialContainerDark
 import com.example.ui.theme.StatusPartialContainerLight
+import com.example.ui.theme.StatusPartialContentDark
 import com.example.ui.util.BillingMonthUtil
+
+/**
+ * Unified flat tonal card with a 1dp hairline border and an optional semantic left accent strip.
+ * Replaces scattered drop shadows and dark-mode sunken card backgrounds.
+ */
+@Composable
+fun NestPgCard(
+    modifier: Modifier = Modifier,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLowest,
+    borderColor: Color = MaterialTheme.colorScheme.outlineVariant,
+    accentColor: Color? = null,
+    cornerRadius: Dp = 20.dp,
+    onClick: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val shape = RoundedCornerShape(cornerRadius)
+    val baseModifier = modifier
+        .fillMaxWidth()
+        .clip(shape)
+        .let { m -> if (onClick != null) m.clickable(onClick = onClick) else m }
+
+    Surface(
+        color = containerColor,
+        shape = shape,
+        border = BorderStroke(1.dp, borderColor),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        modifier = baseModifier
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (accentColor != null) {
+                        Modifier.drawBehind {
+                            drawRect(
+                                color = accentColor,
+                                size = Size(4.dp.toPx(), size.height)
+                            )
+                        }
+                    } else {
+                        Modifier
+                    }
+                ),
+            content = content
+        )
+    }
+}
+
+@Composable
+fun BrandedLoadingScreen(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "brand_pulse")
+    val pulse by transition.animateFloat(
+        initialValue = 0.94f,
+        targetValue = 1.04f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 850, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulse_scale"
+    )
+    val alpha by transition.animateFloat(
+        initialValue = 0.72f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 850, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulse_alpha"
+    )
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                modifier = Modifier
+                    .size(72.dp)
+                    .scale(pulse)
+                    .alpha(alpha)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.Apartment,
+                        contentDescription = stringResource(R.string.app_name),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(34.dp)
+                    )
+                }
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = "Preparing your residence workspace…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun rentStatusAccentColor(status: RentStatus, isOverdue: Boolean = false): Color {
+    val isDark = LocalNestPgDarkTheme.current
+    return when {
+        isOverdue -> if (isDark) StatusDueContentDark else StatusDueRed
+        status == RentStatus.PAID -> if (isDark) StatusPaidContentDark else StatusPaidGreen
+        status == RentStatus.VERIFYING -> if (isDark) StatusInProgressContentDark else StatusInProgressBlue
+        status == RentStatus.PARTIAL -> if (isDark) StatusPartialContentDark else StatusPartialAmber
+        else -> if (isDark) StatusDueContentDark else StatusDueRed
+    }
+}
+
+@Composable
+fun issueStatusAccentColor(status: IssueStatus): Color {
+    val isDark = LocalNestPgDarkTheme.current
+    return when (status) {
+        IssueStatus.OPEN -> if (isDark) StatusDueContentDark else StatusDueRed
+        IssueStatus.IN_PROGRESS -> if (isDark) StatusInProgressContentDark else StatusInProgressBlue
+        IssueStatus.RESOLVED -> if (isDark) StatusPaidContentDark else StatusPaidGreen
+    }
+}
+
+@Composable
+fun moveOutAccentColor(status: MoveOutStatus): Color {
+    val isDark = LocalNestPgDarkTheme.current
+    return when (status) {
+        MoveOutStatus.REQUESTED -> if (isDark) StatusPartialContentDark else StatusPartialAmber
+        MoveOutStatus.APPROVED -> if (isDark) StatusInProgressContentDark else StatusInProgressBlue
+        MoveOutStatus.SETTLED -> if (isDark) StatusPaidContentDark else StatusPaidGreen
+        MoveOutStatus.CANCELLED -> MaterialTheme.colorScheme.outline
+    }
+}
 
 @Composable
 fun StatusPill(
     text: String,
     containerColor: Color,
     contentColor: Color,
+    icon: ImageVector? = null,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -89,49 +269,70 @@ fun StatusPill(
         shape = RoundedCornerShape(999.dp),
         modifier = modifier
     ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-        )
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(12.dp)
+                )
+            }
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 11.sp
+                ),
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
 @Composable
 fun RentStatusBadge(status: RentStatus, modifier: Modifier = Modifier) {
     val isDark = LocalNestPgDarkTheme.current
-    val (bg, fg) = when (status) {
-        RentStatus.PAID -> Pair(
+    val (bg, fg, icon) = when (status) {
+        RentStatus.PAID -> Triple(
             if (isDark) StatusPaidContainerDark else StatusPaidContainerLight,
-            if (isDark) Color(0xFF7CE8AA) else StatusPaidGreen
+            if (isDark) StatusPaidContentDark else StatusPaidGreen,
+            Icons.Filled.CheckCircle
         )
-        RentStatus.PARTIAL -> Pair(
+        RentStatus.PARTIAL -> Triple(
             if (isDark) StatusPartialContainerDark else StatusPartialContainerLight,
-            if (isDark) Color(0xFFFFCA7A) else StatusPartialAmber
+            if (isDark) StatusPartialContentDark else StatusPartialAmber,
+            Icons.Filled.Timelapse
         )
-        RentStatus.VERIFYING -> Pair(
+        RentStatus.VERIFYING -> Triple(
             if (isDark) StatusInProgressContainerDark else StatusInProgressContainerLight,
-            if (isDark) Color(0xFF8CC8FF) else StatusInProgressBlue
+            if (isDark) StatusInProgressContentDark else StatusInProgressBlue,
+            Icons.Filled.HourglassTop
         )
-        RentStatus.PENDING -> Pair(
+        RentStatus.PENDING -> Triple(
             if (isDark) StatusDueContainerDark else StatusDueContainerLight,
-            if (isDark) Color(0xFFFF9B94) else StatusDueRed
+            if (isDark) StatusDueContentDark else StatusDueRed,
+            Icons.Filled.Schedule
         )
     }
-    StatusPill(text = status.label, containerColor = bg, contentColor = fg, modifier = modifier)
+    StatusPill(text = status.label, containerColor = bg, contentColor = fg, icon = icon, modifier = modifier)
 }
 
 @Composable
 fun OverdueBadge(overdueDays: Int, modifier: Modifier = Modifier) {
     val isDark = LocalNestPgDarkTheme.current
     val bg = if (isDark) StatusDueContainerDark else StatusDueContainerLight
-    val fg = if (isDark) Color(0xFFFF9B94) else StatusDueRed
+    val fg = if (isDark) StatusDueContentDark else StatusDueRed
     StatusPill(
         text = "${overdueDays}d overdue",
         containerColor = bg,
         contentColor = fg,
+        icon = Icons.Filled.WarningAmber,
         modifier = modifier
     )
 }
@@ -139,72 +340,192 @@ fun OverdueBadge(overdueDays: Int, modifier: Modifier = Modifier) {
 @Composable
 fun MoveOutStatusBadge(status: MoveOutStatus, modifier: Modifier = Modifier) {
     val isDark = LocalNestPgDarkTheme.current
-    val (bg, fg) = when (status) {
-        MoveOutStatus.REQUESTED -> Pair(
+    val (bg, fg, icon) = when (status) {
+        MoveOutStatus.REQUESTED -> Triple(
             if (isDark) StatusPartialContainerDark else StatusPartialContainerLight,
-            if (isDark) Color(0xFFFFCA7A) else StatusPartialAmber
+            if (isDark) StatusPartialContentDark else StatusPartialAmber,
+            Icons.Filled.Schedule
         )
-        MoveOutStatus.APPROVED -> Pair(
+        MoveOutStatus.APPROVED -> Triple(
             if (isDark) StatusInProgressContainerDark else StatusInProgressContainerLight,
-            if (isDark) Color(0xFF8CC8FF) else StatusInProgressBlue
+            if (isDark) StatusInProgressContentDark else StatusInProgressBlue,
+            Icons.Filled.EventAvailable
         )
-        MoveOutStatus.SETTLED -> Pair(
+        MoveOutStatus.SETTLED -> Triple(
             if (isDark) StatusPaidContainerDark else StatusPaidContainerLight,
-            if (isDark) Color(0xFF7CE8AA) else StatusPaidGreen
+            if (isDark) StatusPaidContentDark else StatusPaidGreen,
+            Icons.Filled.CheckCircle
         )
-        MoveOutStatus.CANCELLED -> Pair(
+        MoveOutStatus.CANCELLED -> Triple(
             MaterialTheme.colorScheme.surfaceContainerHigh,
-            MaterialTheme.colorScheme.onSurfaceVariant
+            MaterialTheme.colorScheme.onSurfaceVariant,
+            Icons.Filled.Cancel
         )
     }
-    StatusPill(text = status.label, containerColor = bg, contentColor = fg, modifier = modifier)
+    StatusPill(text = status.label, containerColor = bg, contentColor = fg, icon = icon, modifier = modifier)
 }
 
 @Composable
 fun IssueStatusBadge(status: IssueStatus, modifier: Modifier = Modifier) {
     val isDark = LocalNestPgDarkTheme.current
-    val (bg, fg) = when (status) {
-        IssueStatus.OPEN -> Pair(
+    val (bg, fg, icon) = when (status) {
+        IssueStatus.OPEN -> Triple(
             if (isDark) StatusDueContainerDark else StatusDueContainerLight,
-            if (isDark) Color(0xFFFF9B94) else StatusDueRed
+            if (isDark) StatusDueContentDark else StatusDueRed,
+            Icons.Filled.ErrorOutline
         )
-        IssueStatus.IN_PROGRESS -> Pair(
+        IssueStatus.IN_PROGRESS -> Triple(
             if (isDark) StatusInProgressContainerDark else StatusInProgressContainerLight,
-            if (isDark) Color(0xFF8CC8FF) else StatusInProgressBlue
+            if (isDark) StatusInProgressContentDark else StatusInProgressBlue,
+            Icons.Filled.Build
         )
-        IssueStatus.RESOLVED -> Pair(
+        IssueStatus.RESOLVED -> Triple(
             if (isDark) StatusPaidContainerDark else StatusPaidContainerLight,
-            if (isDark) Color(0xFF7CE8AA) else StatusPaidGreen
+            if (isDark) StatusPaidContentDark else StatusPaidGreen,
+            Icons.Filled.CheckCircle
         )
     }
-    StatusPill(text = status.label, containerColor = bg, contentColor = fg, modifier = modifier)
+    StatusPill(text = status.label, containerColor = bg, contentColor = fg, icon = icon, modifier = modifier)
 }
 
 @Composable
 fun PriorityBadge(priority: IssuePriority, modifier: Modifier = Modifier) {
     val isDark = LocalNestPgDarkTheme.current
-    val (bg, fg) = when (priority) {
-        IssuePriority.URGENT -> Pair(
+    val (bg, fg, icon) = when (priority) {
+        IssuePriority.URGENT -> Triple(
             if (isDark) StatusDueContainerDark else StatusDueContainerLight,
-            if (isDark) Color(0xFFFF9B94) else StatusDueRed
+            if (isDark) StatusDueContentDark else StatusDueRed,
+            Icons.Filled.PriorityHigh
         )
-        IssuePriority.MEDIUM -> Pair(
+        IssuePriority.MEDIUM -> Triple(
             if (isDark) StatusPartialContainerDark else StatusPartialContainerLight,
-            if (isDark) Color(0xFFFFCA7A) else StatusPartialAmber
+            if (isDark) StatusPartialContentDark else StatusPartialAmber,
+            Icons.Filled.Flag
         )
-        IssuePriority.LOW -> Pair(
+        IssuePriority.LOW -> Triple(
             MaterialTheme.colorScheme.surfaceContainerHigh,
-            MaterialTheme.colorScheme.onSurfaceVariant
+            MaterialTheme.colorScheme.onSurfaceVariant,
+            Icons.Filled.Remove
         )
     }
-    StatusPill(text = priority.label, containerColor = bg, contentColor = fg, modifier = modifier)
+    StatusPill(text = priority.label, containerColor = bg, contentColor = fg, icon = icon, modifier = modifier)
+}
+
+/**
+ * Compact 3-step horizontal progress rail for Maintenance Issues & Move-Out Notices.
+ */
+@Composable
+fun StepProgressTracker(
+    steps: List<String>,
+    activeStepIndex: Int,
+    accentColor: Color = MaterialTheme.colorScheme.primary,
+    modifier: Modifier = Modifier
+) {
+    val clampedIndex = activeStepIndex.coerceIn(0, (steps.size - 1).coerceAtLeast(0))
+    val trackBg = MaterialTheme.colorScheme.outlineVariant
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            steps.forEachIndexed { idx, _ ->
+                val isCompleted = idx < clampedIndex
+                val isActive = idx == clampedIndex
+                val dotColor by animateColorAsState(
+                    targetValue = if (isCompleted || isActive) accentColor else trackBg,
+                    animationSpec = tween(220),
+                    label = "step_dot_color"
+                )
+
+                Box(
+                    modifier = Modifier
+                        .size(if (isActive) 18.dp else 14.dp)
+                        .clip(CircleShape)
+                        .background(dotColor),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isCompleted) {
+                        Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(10.dp)
+                        )
+                    } else if (isActive) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(Color.White)
+                        )
+                    }
+                }
+
+                if (idx < steps.lastIndex) {
+                    val segFill by animateFloatAsState(
+                        targetValue = if (idx < clampedIndex) 1f else 0f,
+                        animationSpec = spring(dampingRatio = 0.85f, stiffness = 240f),
+                        label = "step_seg_fill"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(3.dp)
+                            .padding(horizontal = 3.dp)
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(trackBg)
+                    ) {
+                        if (segFill > 0f) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(segFill)
+                                    .height(3.dp)
+                                    .background(accentColor)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            steps.forEachIndexed { idx, label ->
+                val highlighted = idx <= clampedIndex
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = if (idx == clampedIndex) FontWeight.Bold else FontWeight.Medium,
+                        fontSize = 11.sp
+                    ),
+                    color = if (highlighted) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = when (idx) {
+                        0 -> TextAlign.Start
+                        steps.lastIndex -> TextAlign.End
+                        else -> TextAlign.Center
+                    }
+                )
+            }
+        }
+    }
 }
 
 @Composable
 fun OccupancyDonutRing(
     percent: Int,
     modifier: Modifier = Modifier,
-    size: Dp = 84.dp,
+    size: Dp = 88.dp,
     strokeWidth: Dp = 9.dp
 ) {
     val targetSweep = (percent.coerceIn(0, 100) / 100f) * 360f
@@ -259,7 +580,7 @@ fun OccupancyDonutRing(
             )
             Text(
                 text = "FULL",
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
@@ -274,9 +595,10 @@ fun MonthSelectorBar(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
         shape = RoundedCornerShape(16.dp),
-        tonalElevation = 1.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        tonalElevation = 0.dp,
         modifier = modifier.fillMaxWidth()
     ) {
         Row(
@@ -339,7 +661,8 @@ fun BedSlotsRow(
             Surface(
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                shape = RoundedCornerShape(10.dp)
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f))
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -363,9 +686,10 @@ fun BedSlotsRow(
         val vacant = (totalBeds - occupiedCount).coerceAtLeast(0)
         repeat(vacant) {
             Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
                 contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                shape = RoundedCornerShape(10.dp)
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -431,9 +755,10 @@ fun EmptyStateCard(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(22.dp),
-        tonalElevation = 1.dp,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        tonalElevation = 0.dp,
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
@@ -442,19 +767,20 @@ fun EmptyStateCard(
                 .padding(horizontal = 24.dp, vertical = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                shape = CircleShape,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
+                modifier = Modifier.size(60.dp)
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(28.dp)
-                )
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
             }
             Spacer(Modifier.height(14.dp))
             Text(
@@ -480,14 +806,14 @@ fun EmptyStateCard(
                         onClick = onPrimaryAction,
                         modifier = Modifier.testTag("empty_primary_action")
                     ) {
-                        Text(primaryActionLabel)
+                        Text(primaryActionLabel, maxLines = 1, softWrap = false)
                     }
                     if (secondaryActionLabel != null && onSecondaryAction != null) {
                         FilledTonalButton(
                             onClick = onSecondaryAction,
                             modifier = Modifier.testTag("empty_secondary_action")
                         ) {
-                            Text(secondaryActionLabel)
+                            Text(secondaryActionLabel, maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -503,12 +829,7 @@ fun ThemeModeSelector(
     onSelectMode: (ThemeMode) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(20.dp),
-        tonalElevation = 1.dp,
-        modifier = modifier.fillMaxWidth()
-    ) {
+    NestPgCard(modifier = modifier) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()

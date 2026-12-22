@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
@@ -41,8 +39,13 @@ import com.example.data.model.IssuePriority
 import com.example.data.model.IssueStatus
 import com.example.data.model.MaintenanceIssueEntity
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.FolderTabOption
+import com.example.ui.components.FolderTabbedTray
 import com.example.ui.components.IssueStatusBadge
+import com.example.ui.components.NestPgCard
 import com.example.ui.components.PriorityBadge
+import com.example.ui.components.StepProgressTracker
+import com.example.ui.components.issueStatusAccentColor
 import com.example.ui.theme.DmMonoFontFamily
 import com.example.ui.util.BillingMonthUtil
 import com.example.ui.viewmodel.IssueFilter
@@ -83,39 +86,51 @@ fun IssuesScreen(
         }
 
         item {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(IssueFilter.entries) { filter ->
-                    FilterChip(
-                        selected = uiState.issueFilter == filter,
-                        onClick = { onSelectFilter(filter) },
-                        label = { Text(filter.label) },
-                        modifier = Modifier.testTag("issue_filter_${filter.name.lowercase()}")
+            val tabs = IssueFilter.entries.map { filter ->
+                val count = when (filter) {
+                    IssueFilter.ACTIVE -> openCount + inProgressCount
+                    IssueFilter.OPEN -> openCount
+                    IssueFilter.IN_PROGRESS -> inProgressCount
+                    IssueFilter.RESOLVED -> resolvedCount
+                    IssueFilter.ALL -> uiState.issues.size
+                }
+                FolderTabOption(
+                    id = filter.name,
+                    label = filter.label,
+                    count = count,
+                    testTag = "issue_filter_${filter.name.lowercase()}"
+                )
+            }
+
+            FolderTabbedTray(
+                tabs = tabs,
+                selectedTabId = uiState.issueFilter.name,
+                onSelectTab = { id ->
+                    IssueFilter.entries.firstOrNull { it.name == id }?.let(onSelectFilter)
+                },
+                title = "Maintenance Queue"
+            ) {
+                if (uiState.filteredIssues.isEmpty()) {
+                    EmptyStateCard(
+                        icon = Icons.Filled.Build,
+                        title = stringResource(R.string.empty_issues_title),
+                        subtitle = stringResource(R.string.empty_issues_subtitle),
+                        primaryActionLabel = stringResource(R.string.action_log_issue),
+                        onPrimaryAction = onAddIssue
                     )
+                } else {
+                    uiState.filteredIssues.forEach { issue ->
+                        IssueCard(
+                            issue = issue,
+                            onUpdateStatus = { next -> onUpdateStatus(issue, next) },
+                            onDelete = { onDeleteIssue(issue) }
+                        )
+                    }
                 }
             }
         }
 
-        if (uiState.filteredIssues.isEmpty()) {
-            item {
-                EmptyStateCard(
-                    icon = Icons.Filled.Build,
-                    title = stringResource(R.string.empty_issues_title),
-                    subtitle = stringResource(R.string.empty_issues_subtitle),
-                    primaryActionLabel = stringResource(R.string.action_log_issue),
-                    onPrimaryAction = onAddIssue
-                )
-            }
-        } else {
-            items(uiState.filteredIssues, key = { it.id }) { issue ->
-                IssueCard(
-                    issue = issue,
-                    onUpdateStatus = { next -> onUpdateStatus(issue, next) },
-                    onDelete = { onDeleteIssue(issue) }
-                )
-            }
-        }
-
-        item { Spacer(Modifier.height(76.dp)) }
+        item { Spacer(Modifier.height(148.dp)) }
     }
 }
 
@@ -127,20 +142,22 @@ private fun IssueCard(
 ) {
     val status = IssueStatus.fromName(issue.status)
     val priority = IssuePriority.fromName(issue.priority)
+    val accentColor = issueStatusAccentColor(status)
+    val stepIndex = when (status) {
+        IssueStatus.OPEN -> 0
+        IssueStatus.IN_PROGRESS -> 1
+        IssueStatus.RESOLVED -> 2
+    }
 
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        shape = RoundedCornerShape(18.dp),
-        tonalElevation = 1.dp,
-        shadowElevation = 1.dp,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("issue_card_${issue.id}")
+    NestPgCard(
+        accentColor = accentColor,
+        cornerRadius = 18.dp,
+        modifier = Modifier.testTag("issue_card_${issue.id}")
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(start = 16.dp, end = 14.dp, top = 10.dp, bottom = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
@@ -186,6 +203,13 @@ private fun IssueCard(
                 }
             }
 
+            StepProgressTracker(
+                steps = listOf("Open", "In Progress", "Resolved"),
+                activeStepIndex = stepIndex,
+                accentColor = accentColor,
+                modifier = Modifier.padding(vertical = 2.dp)
+            )
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
@@ -199,7 +223,12 @@ private fun IssueCard(
                         ) {
                             Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Start Work", style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                text = "Start Work",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                         Spacer(Modifier.width(8.dp))
                         Button(
@@ -208,7 +237,12 @@ private fun IssueCard(
                         ) {
                             Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Resolve", style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                text = "Resolve",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
                     IssueStatus.IN_PROGRESS -> {
@@ -218,7 +252,12 @@ private fun IssueCard(
                         ) {
                             Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Mark Resolved", style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                text = "Mark Resolved",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
                     IssueStatus.RESOLVED -> {
@@ -228,7 +267,12 @@ private fun IssueCard(
                         ) {
                             Icon(Icons.Filled.Replay, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Reopen", style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                text = "Reopen",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
                 }

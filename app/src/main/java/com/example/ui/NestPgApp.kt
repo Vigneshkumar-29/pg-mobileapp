@@ -3,13 +3,14 @@ package com.example.ui
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
@@ -30,10 +31,9 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -56,12 +56,19 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.backup.PgBackupBundle
 import com.example.data.backup.PgBackupManager
+import com.example.data.model.MaintenanceIssueEntity
 import com.example.data.model.MoveOutNoticeEntity
 import com.example.data.model.RentRecordWithDetails
 import com.example.data.model.RoomEntity
+import com.example.data.model.RoomWithOccupancy
 import com.example.data.model.TenantEntity
+import com.example.data.model.TenantWithDetails
 import com.example.data.model.UserRole
+import com.example.ui.components.BrandedLoadingScreen
+import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.EditRentBillDialog
+import com.example.ui.components.FloatingInkPillNavBar
+import com.example.ui.components.FloatingPillNavItem
 import com.example.ui.components.IssueFormDialog
 import com.example.ui.components.RecordPaymentDialog
 import com.example.ui.components.RejectPaymentDialog
@@ -78,8 +85,11 @@ import com.example.ui.screens.OwnerProfileSettingsScreen
 import com.example.ui.screens.RentScreen
 import com.example.ui.screens.RoomsScreen
 import com.example.ui.screens.TenantsScreen
+import com.example.ui.theme.EditorialHoney
+import com.example.ui.theme.EditorialInk
 import com.example.ui.viewmodel.PgUiState
 import com.example.ui.viewmodel.PgViewModel
+import com.example.ui.viewmodel.RentFilter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -112,7 +122,7 @@ fun NestPgApp(viewModel: PgViewModel) {
     }
 
     if (!uiState.isLoaded) {
-        Box(modifier = Modifier.fillMaxSize())
+        BrandedLoadingScreen()
         return
     }
 
@@ -176,6 +186,12 @@ private fun OwnerPortalShell(
     var rejectingPaymentRecord by remember { mutableStateOf<RentRecordWithDetails?>(null) }
     var settlingMoveOutNotice by remember { mutableStateOf<MoveOutNoticeEntity?>(null) }
     var quickPaymentTenant by remember { mutableStateOf<TenantEntity?>(null) }
+
+    // Destructive-action confirmations
+    var confirmDeleteRoom by remember { mutableStateOf<RoomWithOccupancy?>(null) }
+    var confirmDeleteTenant by remember { mutableStateOf<TenantWithDetails?>(null) }
+    var confirmVacateTenant by remember { mutableStateOf<TenantWithDetails?>(null) }
+    var confirmDeleteIssue by remember { mutableStateOf<MaintenanceIssueEntity?>(null) }
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -250,6 +266,11 @@ private fun OwnerPortalShell(
             onRestoreBackup = {
                 importBackupLauncher.launch(arrayOf("application/json", "*/*"))
             },
+            onResetDemoData = {
+                viewModel.resetDemoData()
+                showPropertySettings = false
+                currentDestination = NestPgDestination.OVERVIEW
+            },
             onSignOut = {
                 showPropertySettings = false
                 viewModel.logout()
@@ -259,47 +280,18 @@ private fun OwnerPortalShell(
     } else {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 600.dp
+        val fabBottomOffset = if (!useNavRail) 80.dp else 0.dp
+        val snackbarBottomOffset = if (!useNavRail) 84.dp else 0.dp
 
         Scaffold(
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-            contentWindowInsets = WindowInsets.safeDrawing,
-            bottomBar = {
-                if (!useNavRail) {
-                    NavigationBar(
-                        windowInsets = WindowInsets.navigationBars,
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                    ) {
-                        NestPgDestination.entries.forEach { dest ->
-                            val selected = currentDestination == dest
-                            val badgeCount = when (dest) {
-                                NestPgDestination.RENT -> uiState.summary.pendingRentCount
-                                NestPgDestination.ISSUES -> uiState.summary.openIssuesCount
-                                else -> 0
-                            }
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { currentDestination = dest },
-                                icon = {
-                                    BadgedBox(
-                                        badge = {
-                                            if (badgeCount > 0) {
-                                                Badge { Text(badgeCount.toString()) }
-                                            }
-                                        }
-                                    ) {
-                                        Icon(
-                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                            contentDescription = stringResource(dest.labelRes)
-                                        )
-                                    }
-                                },
-                                label = { Text(stringResource(dest.labelRes), maxLines = 1) },
-                                modifier = Modifier.testTag(dest.tag)
-                            )
-                        }
-                    }
-                }
+            snackbarHost = {
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier.padding(bottom = snackbarBottomOffset)
+                )
             },
+            contentWindowInsets = WindowInsets.safeDrawing,
+            bottomBar = {},
             floatingActionButton = {
                 when (currentDestination) {
                     NestPgDestination.ROOMS -> {
@@ -310,9 +302,11 @@ private fun OwnerPortalShell(
                             },
                             icon = { Icon(Icons.Filled.Add, contentDescription = null) },
                             text = { Text(stringResource(R.string.action_add_room)) },
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.testTag("fab_add_room")
+                            containerColor = EditorialInk,
+                            contentColor = EditorialHoney,
+                            modifier = Modifier
+                                .padding(bottom = fabBottomOffset)
+                                .testTag("fab_add_room")
                         )
                     }
                     NestPgDestination.TENANTS -> {
@@ -324,9 +318,11 @@ private fun OwnerPortalShell(
                             },
                             icon = { Icon(Icons.Filled.Add, contentDescription = null) },
                             text = { Text(stringResource(R.string.action_checkin_tenant)) },
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.testTag("fab_checkin_tenant")
+                            containerColor = EditorialInk,
+                            contentColor = EditorialHoney,
+                            modifier = Modifier
+                                .padding(bottom = fabBottomOffset)
+                                .testTag("fab_checkin_tenant")
                         )
                     }
                     NestPgDestination.ISSUES -> {
@@ -334,9 +330,11 @@ private fun OwnerPortalShell(
                             onClick = { showIssueDialog = true },
                             icon = { Icon(Icons.Filled.Add, contentDescription = null) },
                             text = { Text(stringResource(R.string.action_log_issue)) },
-                            containerColor = MaterialTheme.colorScheme.secondary,
-                            contentColor = MaterialTheme.colorScheme.onSecondary,
-                            modifier = Modifier.testTag("fab_log_issue")
+                            containerColor = EditorialHoney,
+                            contentColor = EditorialInk,
+                            modifier = Modifier
+                                .padding(bottom = fabBottomOffset)
+                                .testTag("fab_log_issue")
                         )
                     }
                     else -> Unit
@@ -363,11 +361,21 @@ private fun OwnerPortalShell(
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = { currentDestination = dest },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = EditorialInk,
+                                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    indicatorColor = EditorialHoney,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                ),
                                 icon = {
                                     BadgedBox(
                                         badge = {
                                             if (badgeCount > 0) {
-                                                Badge { Text(badgeCount.toString()) }
+                                                Badge(
+                                                    containerColor = EditorialHoney,
+                                                    contentColor = EditorialInk
+                                                ) { Text(badgeCount.toString()) }
                                             }
                                         }
                                     ) {
@@ -394,8 +402,13 @@ private fun OwnerPortalShell(
                         .fillMaxHeight()
                         .widthIn(max = 840.dp)
 
-                    when (currentDestination) {
-                        NestPgDestination.OVERVIEW -> {
+                    Crossfade(
+                        targetState = currentDestination,
+                        animationSpec = tween(durationMillis = 210),
+                        label = "owner_tab_transition"
+                    ) { dest ->
+                        when (dest) {
+                            NestPgDestination.OVERVIEW -> {
                             OverviewScreen(
                                 uiState = uiState,
                                 onOpenSettings = { showPropertySettings = true },
@@ -414,6 +427,10 @@ private fun OwnerPortalShell(
                                 onLoadSampleData = { viewModel.loadSamplePgData() },
                                 onOpenRoomsTab = { currentDestination = NestPgDestination.ROOMS },
                                 onOpenRentTab = { currentDestination = NestPgDestination.RENT },
+                                onOpenOverdueBill = { item ->
+                                    viewModel.openRentMonthWithFilter(item.record.billingMonth, RentFilter.OVERDUE)
+                                    currentDestination = NestPgDestination.RENT
+                                },
                                 onOpenIssuesTab = { currentDestination = NestPgDestination.ISSUES },
                                 onCollectRent = { paymentDialogRecord = it },
                                 onApprovePayment = { viewModel.approveCustomerRentPayment(it.record) },
@@ -482,13 +499,42 @@ private fun OwnerPortalShell(
                                 onSelectFilter = { viewModel.setIssueFilter(it) },
                                 onAddIssue = { showIssueDialog = true },
                                 onUpdateStatus = { issue, next -> viewModel.updateIssueStatus(issue, next) },
-                                onDeleteIssue = { viewModel.deleteIssue(it) },
+                                onDeleteIssue = { confirmDeleteIssue = it },
                                 modifier = contentModifier
                             )
+                        }
                         }
                     }
                 }
             }
+        }
+
+        if (!useNavRail) {
+            val pillItems = NestPgDestination.entries.map { dest ->
+                val badgeCount = when (dest) {
+                    NestPgDestination.RENT -> uiState.summary.pendingRentCount
+                    NestPgDestination.ISSUES -> uiState.summary.openIssuesCount
+                    else -> 0
+                }
+                FloatingPillNavItem(
+                    id = dest.name,
+                    label = stringResource(dest.labelRes),
+                    selectedIcon = dest.selectedIcon,
+                    unselectedIcon = dest.unselectedIcon,
+                    badgeCount = badgeCount,
+                    testTag = dest.tag
+                )
+            }
+            FloatingInkPillNavBar(
+                items = pillItems,
+                selectedId = currentDestination.name,
+                onSelect = { id ->
+                    NestPgDestination.entries.firstOrNull { it.name == id }?.let {
+                        currentDestination = it
+                    }
+                },
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
         }
     }
     }
@@ -507,7 +553,7 @@ private fun OwnerPortalShell(
             },
             onDeleteRoom = {
                 selectedRoomIdForSheet = null
-                viewModel.deleteRoom(activeRoomForSheet)
+                confirmDeleteRoom = activeRoomForSheet
             },
             onCheckInToRoom = {
                 selectedRoomIdForSheet = null
@@ -551,11 +597,11 @@ private fun OwnerPortalShell(
             },
             onVacateTenant = {
                 selectedTenantIdForSheet = null
-                viewModel.vacateTenant(activeTenantForSheet.tenant)
+                confirmVacateTenant = activeTenantForSheet
             },
             onDeleteTenant = {
                 selectedTenantIdForSheet = null
-                viewModel.deleteTenant(activeTenantForSheet.tenant)
+                confirmDeleteTenant = activeTenantForSheet
             }
         )
     }
@@ -575,6 +621,7 @@ private fun OwnerPortalShell(
     if (showRoomDialog) {
         RoomFormDialog(
             initialRoom = editingRoom,
+            existingRooms = uiState.rooms,
             currencySymbol = uiState.profile.currencySymbol,
             onDismiss = {
                 showRoomDialog = false
@@ -693,6 +740,66 @@ private fun OwnerPortalShell(
             onSettleAndVacate = { pendingDeducted, otherDeducted, note ->
                 viewModel.settleMoveOutAndVacate(notice, pendingDeducted, otherDeducted, note)
                 settlingMoveOutNotice = null
+            }
+        )
+    }
+
+    confirmDeleteRoom?.let { roomWithOcc ->
+        ConfirmActionDialog(
+            title = "Delete Room ${roomWithOcc.room.roomNumber}?",
+            message = "This permanently removes Room ${roomWithOcc.room.roomNumber} from your property list. Rooms with active residents cannot be deleted.",
+            confirmLabel = "Delete Room",
+            isDestructive = true,
+            confirmTestTag = "confirm_delete_room_button",
+            onDismiss = { confirmDeleteRoom = null },
+            onConfirm = {
+                viewModel.deleteRoom(roomWithOcc)
+                confirmDeleteRoom = null
+            }
+        )
+    }
+
+    confirmVacateTenant?.let { details ->
+        ConfirmActionDialog(
+            title = "Mark ${details.tenant.fullName} Vacated?",
+            message = "This marks the resident as vacated, frees ${details.tenant.bedLabel} in Room ${details.roomNumber}, and closes any active move-out notice.",
+            confirmLabel = "Mark Vacated",
+            isDestructive = true,
+            confirmTestTag = "confirm_vacate_tenant_button",
+            onDismiss = { confirmVacateTenant = null },
+            onConfirm = {
+                viewModel.vacateTenant(details.tenant)
+                confirmVacateTenant = null
+            }
+        )
+    }
+
+    confirmDeleteTenant?.let { details ->
+        ConfirmActionDialog(
+            title = "Delete ${details.tenant.fullName}?",
+            message = "This permanently deletes the resident record along with their rent history and move-out notices. This action cannot be undone.",
+            confirmLabel = "Delete Resident",
+            isDestructive = true,
+            confirmTestTag = "confirm_delete_tenant_button",
+            onDismiss = { confirmDeleteTenant = null },
+            onConfirm = {
+                viewModel.deleteTenant(details.tenant)
+                confirmDeleteTenant = null
+            }
+        )
+    }
+
+    confirmDeleteIssue?.let { issue ->
+        ConfirmActionDialog(
+            title = "Delete Issue?",
+            message = "Permanently remove \"${issue.title}\" (${issue.roomNumberLabel}) from maintenance logs?",
+            confirmLabel = "Delete Issue",
+            isDestructive = true,
+            confirmTestTag = "confirm_delete_issue_button",
+            onDismiss = { confirmDeleteIssue = null },
+            onConfirm = {
+                viewModel.deleteIssue(issue)
+                confirmDeleteIssue = null
             }
         )
     }

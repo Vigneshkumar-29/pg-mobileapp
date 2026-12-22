@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -31,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -40,8 +42,15 @@ import com.example.R
 import com.example.data.model.RoomWithOccupancy
 import com.example.ui.components.BedSlotsRow
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.NestPgCard
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.DmMonoFontFamily
+import com.example.ui.theme.EditorialHoney
+import com.example.ui.theme.EditorialHoneyDeep
+import com.example.ui.theme.EditorialHoneySoft
+import com.example.ui.theme.EditorialHoneyTrayDark
+import com.example.ui.theme.EditorialInk
+import com.example.ui.theme.LocalNestPgDarkTheme
 import com.example.ui.util.BillingMonthUtil
 import com.example.ui.viewmodel.PgUiState
 
@@ -100,10 +109,16 @@ fun RoomsScreen(
                         )
                     }
                     item {
+                        val vacantRoomsCount = uiState.rooms.count { it.vacantBeds > 0 }
+                        val vacantLabel = if (vacantRoomsCount > 0) {
+                            "${stringResource(R.string.filter_vacant_only)} ($vacantRoomsCount)"
+                        } else {
+                            stringResource(R.string.filter_vacant_only)
+                        }
                         FilterChip(
                             selected = uiState.vacantOnly,
                             onClick = onToggleVacantOnly,
-                            label = { Text(stringResource(R.string.filter_vacant_only)) },
+                            label = { Text(vacantLabel) },
                             modifier = Modifier.testTag("filter_vacant_chip")
                         )
                     }
@@ -142,7 +157,7 @@ fun RoomsScreen(
             }
         }
 
-        item { Spacer(Modifier.height(76.dp)) }
+        item { Spacer(Modifier.height(148.dp)) }
     }
 }
 
@@ -154,21 +169,44 @@ private fun RoomCard(
     onQuickCheckIn: () -> Unit
 ) {
     val room = roomWithOccupancy.room
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        shape = RoundedCornerShape(20.dp),
-        tonalElevation = 1.dp,
-        shadowElevation = 1.dp,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .clickable(onClick = onClick)
-            .testTag("room_card_${room.roomNumber}")
+    val isDark = LocalNestPgDarkTheme.current
+    val fillFraction = if (room.totalBeds > 0) {
+        (roomWithOccupancy.occupiedBeds.toFloat() / room.totalBeds.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+    val accentColor = if (roomWithOccupancy.isFull) {
+        if (isDark) EditorialHoney else EditorialInk
+    } else {
+        EditorialHoney
+    }
+    val badgeBg = when {
+        !roomWithOccupancy.isFull && isDark -> EditorialHoney
+        !roomWithOccupancy.isFull -> EditorialInk
+        isDark -> EditorialHoneyTrayDark
+        else -> EditorialHoneySoft
+    }
+    val badgeFg = when {
+        !roomWithOccupancy.isFull && isDark -> EditorialInk
+        !roomWithOccupancy.isFull -> androidx.compose.ui.graphics.Color.White
+        isDark -> EditorialHoney
+        else -> EditorialInk
+    }
+    val badgeSubFg = when {
+        !roomWithOccupancy.isFull && isDark -> EditorialInk.copy(alpha = 0.78f)
+        !roomWithOccupancy.isFull -> EditorialHoney
+        isDark -> EditorialHoney.copy(alpha = 0.78f)
+        else -> EditorialHoneyDeep
+    }
+
+    NestPgCard(
+        accentColor = accentColor,
+        cornerRadius = 20.dp,
+        onClick = onClick,
+        modifier = Modifier.testTag("room_card_${room.roomNumber}")
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(start = 18.dp, end = 16.dp, top = 16.dp, bottom = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
@@ -178,11 +216,12 @@ private fun RoomCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        color = badgeBg,
+                        contentColor = badgeFg,
                         shape = RoundedCornerShape(14.dp)
                     ) {
                         Column(
@@ -197,7 +236,8 @@ private fun RoomCard(
                             )
                             Text(
                                 text = "FL ${room.floor}",
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp)
+                                color = badgeSubFg,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold)
                             )
                         }
                     }
@@ -242,31 +282,52 @@ private fun RoomCard(
                     }
                 }
 
+                Spacer(Modifier.width(8.dp))
                 StatusPill(
                     text = if (roomWithOccupancy.isFull) "Full" else "${roomWithOccupancy.vacantBeds} Free",
                     containerColor = if (roomWithOccupancy.isFull) {
-                        MaterialTheme.colorScheme.secondaryContainer
+                        if (isDark) EditorialHoneyTrayDark else EditorialHoneySoft
                     } else {
-                        MaterialTheme.colorScheme.primaryContainer
+                        EditorialHoney
                     },
-                    contentColor = if (roomWithOccupancy.isFull) {
-                        MaterialTheme.colorScheme.onSecondaryContainer
+                    contentColor = if (roomWithOccupancy.isFull && isDark) {
+                        EditorialHoney
                     } else {
-                        MaterialTheme.colorScheme.onPrimaryContainer
+                        EditorialInk
                     }
                 )
             }
+
+            LinearProgressIndicator(
+                progress = { fillFraction },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(99.dp)),
+                color = accentColor,
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                strokeCap = StrokeCap.Round
+            )
 
             BedSlotsRow(
                 totalBeds = room.totalBeds,
                 activeTenants = roomWithOccupancy.activeTenants
             )
 
-            if (roomWithOccupancy.vacantBeds > 0) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
-                ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "${roomWithOccupancy.occupiedBeds}/${room.totalBeds} beds filled · Deposit ${BillingMonthUtil.formatCurrency(room.securityDeposit, currencySymbol)}",
+                    fontFamily = DmMonoFontFamily,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                if (roomWithOccupancy.vacantBeds > 0) {
+                    Spacer(Modifier.width(8.dp))
                     FilledTonalButton(
                         onClick = onQuickCheckIn,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
@@ -277,8 +338,19 @@ private fun RoomCard(
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text("Assign Bed", style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            text = "Assign Bed",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
+                } else {
+                    Text(
+                        text = "At capacity",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.secondary
+                    )
                 }
             }
         }

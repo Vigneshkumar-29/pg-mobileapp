@@ -487,14 +487,18 @@ class PgViewModel(private val repository: PgRepository) : ViewModel() {
     ) {
         val currentTenant = uiState.value.customerPortal.tenant ?: return
         viewModelScope.launch {
-            repository.submitCustomerRentPayment(
+            val result = repository.submitCustomerRentPayment(
                 tenant = currentTenant,
                 billingMonth = billingMonth,
                 paymentMode = paymentMode,
                 referenceNote = referenceNote
             )
-            val label = BillingMonthUtil.formatMonthLabel(billingMonth)
-            _snackbarMessages.tryEmit("Payment submitted for $label — awaiting Owner verification")
+            result.onSuccess {
+                val label = BillingMonthUtil.formatMonthLabel(billingMonth)
+                _snackbarMessages.tryEmit("Payment submitted for $label — awaiting Owner verification")
+            }.onFailure { err ->
+                _snackbarMessages.tryEmit(err.message ?: "Payment already settled")
+            }
         }
     }
 
@@ -593,6 +597,11 @@ class PgViewModel(private val repository: PgRepository) : ViewModel() {
     }
 
     fun setRentFilter(filter: RentFilter) {
+        _rentFilter.value = filter
+    }
+
+    fun openRentMonthWithFilter(billingMonth: String, filter: RentFilter) {
+        _selectedBillingMonth.value = billingMonth
         _rentFilter.value = filter
     }
 
@@ -768,6 +777,21 @@ class PgViewModel(private val repository: PgRepository) : ViewModel() {
         viewModelScope.launch {
             repository.loadSamplePgData(_selectedBillingMonth.value)
             _snackbarMessages.tryEmit("Sample PG loaded — customize anytime")
+        }
+    }
+
+    fun resetDemoData() {
+        viewModelScope.launch {
+            val currentMonth = BillingMonthUtil.currentMonthKey()
+            _selectedBillingMonth.value = currentMonth
+            _rentFilter.value = RentFilter.ALL
+            _issueFilter.value = IssueFilter.ACTIVE
+            _selectedFloor.value = null
+            _vacantOnly.value = false
+            _tenantSearch.value = ""
+            _showVacatedTenants.value = false
+            repository.resetDemoData(currentMonth)
+            _snackbarMessages.tryEmit("Demo PG data reset to fresh sample")
         }
     }
 

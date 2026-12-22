@@ -189,18 +189,39 @@ class PgRepository(private val dao: PgDao) {
             }
             newId
         } else {
+            val previous = dao.getTenantById(tenant.id)
             dao.updateTenant(tenant)
+            if (previous != null && (previous.roomId != tenant.roomId || previous.bedLabel != tenant.bedLabel)) {
+                val roomNumber = dao.getAllRoomsOnce().firstOrNull { it.id == tenant.roomId }?.roomNumber ?: "-"
+                dao.updateRoomForUnpaidRentRecords(tenant.id, tenant.roomId)
+                dao.updateRoomForActiveMoveOutNotice(
+                    tenantId = tenant.id,
+                    roomId = tenant.roomId,
+                    roomNumberLabel = "Room $roomNumber · ${tenant.bedLabel}"
+                )
+            }
             tenant.id
         }
     }
 
     suspend fun vacateTenant(tenant: TenantEntity) {
+        val now = System.currentTimeMillis()
         dao.updateTenant(
             tenant.copy(
                 isActive = false,
-                checkOutDateMillis = System.currentTimeMillis()
+                checkOutDateMillis = now
             )
         )
+        // Close any lingering move-out notice so Vacancy Alerts stay accurate
+        val activeNotice = dao.getActiveMoveOutNoticeForTenant(tenant.id)
+        if (activeNotice != null) {
+            dao.updateMoveOutNotice(
+                activeNotice.copy(
+                    status = MoveOutStatus.CANCELLED.name,
+                    deductionNote = activeNotice.deductionNote.ifBlank { "Tenant marked vacated directly by owner" }
+                )
+            )
+        }
     }
 
     suspend fun reactivateTenant(tenant: TenantEntity, roomId: Long, bedLabel: String) {
@@ -216,6 +237,8 @@ class PgRepository(private val dao: PgDao) {
 
     suspend fun deleteTenant(tenant: TenantEntity) {
         dao.deleteRentRecordsForTenant(tenant.id)
+        dao.deleteMoveOutNoticesForTenant(tenant.id)
+        dao.unlinkIssuesForTenant(tenant.id)
         dao.deleteTenant(tenant)
     }
 
@@ -430,7 +453,7 @@ class PgRepository(private val dao: PgDao) {
         billingMonth: String,
         paymentMode: PaymentMode,
         referenceNote: String
-    ) {
+    ): Result<Unit> {
         val existing = dao.getRentRecordsForMonthOnce(billingMonth)
             .firstOrNull { it.tenantId == tenant.id }
         val baseRecord = existing ?: RentRecordEntity(
@@ -441,6 +464,9 @@ class PgRepository(private val dao: PgDao) {
             amountDue = tenant.monthlyRent
         )
         val balanceToPay = (baseRecord.amountDue - baseRecord.amountPaid).coerceAtLeast(0)
+        if (balanceToPay <= 0) {
+            return Result.failure(IllegalStateException("This bill is already paid in full."))
+        }
         val cleanRef = if (paymentMode == PaymentMode.CASH) {
             referenceNote.trim().ifEmpty { "Cash handed over" }
         } else {
@@ -458,23 +484,30 @@ class PgRepository(private val dao: PgDao) {
         } else {
             dao.updateRentRecord(pendingApproval)
         }
+        return Result.success(Unit)
     }
 
     /**
      * Owner approves a Customer's submitted payment, marking the invoice Verified Paid.
+     * Preserves any prior non-flagged bill note (e.g., meter reading).
      */
     suspend fun approveCustomerRentPayment(record: RentRecordEntity) {
         val addedAmount = if (record.submittedAmount > 0) record.submittedAmount else (record.amountDue - record.amountPaid).coerceAtLeast(0)
         val totalPaid = (record.amountPaid + addedAmount).coerceAtMost(record.amountDue.coerceAtLeast(record.amountPaid + addedAmount))
         val finalStatus = if (totalPaid >= record.amountDue) RentStatus.PAID else RentStatus.PARTIAL
         val refSuffix = record.submittedRef.ifBlank { "Verified" }
+        val mergedNote = when {
+            record.note.isBlank() || record.note.startsWith("Payment flagged:") -> "Verified · $refSuffix"
+            record.note.contains("Verified ·") -> record.note
+            else -> "${record.note} | Verified · $refSuffix"
+        }
         dao.updateRentRecord(
             record.copy(
                 amountPaid = totalPaid,
                 status = finalStatus.name,
                 paymentMode = record.submittedMode.ifBlank { PaymentMode.UPI.label },
                 paidDateMillis = System.currentTimeMillis(),
-                note = "Verified · $refSuffix",
+                note = mergedNote,
                 submittedAmount = 0,
                 submittedMode = "",
                 submittedRef = "",
@@ -605,10 +638,29 @@ class PgRepository(private val dao: PgDao) {
     /**
      * Sample PG setup triggered explicitly by the user from empty state or "Try Demo Customer".
      */
+    suspend fun resetDemoData(currentBillingMonth: String) {
+        val existingProfile = dao.getProfileOnce()
+        val preservedPin = existingProfile?.ownerPin?.ifBlank { "1234" } ?: "1234"
+        val preservedTheme = existingProfile?.themeMode?.ifBlank { com.example.data.model.ThemeMode.SYSTEM.name }
+            ?: com.example.data.model.ThemeMode.SYSTEM.name
+        dao.replaceAllData(
+            profile = PgProfileEntity(ownerPin = preservedPin, themeMode = preservedTheme),
+            rooms = emptyList(),
+            tenants = emptyList(),
+            rentRecords = emptyList(),
+            moveOutNotices = emptyList(),
+            issues = emptyList()
+        )
+        loadSamplePgData(currentBillingMonth)
+    }
+
     suspend fun loadSamplePgData(currentBillingMonth: String) {
         if (dao.getAllRoomsOnce().isNotEmpty()) return
 
-        val existingPin = dao.getProfileOnce()?.ownerPin?.ifBlank { "1234" } ?: "1234"
+        val existingProfile = dao.getProfileOnce()
+        val existingPin = existingProfile?.ownerPin?.ifBlank { "1234" } ?: "1234"
+        val existingTheme = existingProfile?.themeMode?.ifBlank { com.example.data.model.ThemeMode.SYSTEM.name }
+            ?: com.example.data.model.ThemeMode.SYSTEM.name
 
         dao.upsertProfile(
             PgProfileEntity(
@@ -624,7 +676,8 @@ class PgRepository(private val dao: PgDao) {
                 lateFeeEnabled = true,
                 lateFeeGraceDays = 3,
                 lateFeeType = com.example.data.model.LateFeeType.PER_DAY.name,
-                lateFeeAmount = 50
+                lateFeeAmount = 50,
+                themeMode = existingTheme
             )
         )
 
@@ -782,6 +835,18 @@ class PgRepository(private val dao: PgDao) {
                     paymentMode = PaymentMode.UPI.label,
                     paidDateMillis = now - 34 * dayMs,
                     note = "Verified · GPay #381044"
+                ),
+                // Guaranteed overdue bill from previous month so Overdue Alerts & Late Fees are always demo-ready
+                RentRecordEntity(
+                    tenantId = t4,
+                    roomId = r102,
+                    billingMonth = prevMonth,
+                    baseRent = 8500,
+                    electricityCharge = 400,
+                    amountDue = 8900,
+                    amountPaid = 0,
+                    status = RentStatus.PENDING.name,
+                    note = "Previous month AC split pending"
                 ),
                 RentRecordEntity(
                     tenantId = t1,

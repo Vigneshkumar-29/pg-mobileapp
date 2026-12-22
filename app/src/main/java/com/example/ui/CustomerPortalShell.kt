@@ -1,13 +1,14 @@
 package com.example.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
@@ -26,10 +27,9 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -48,11 +48,15 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.components.CustomerComplaintDialog
 import com.example.ui.components.CustomerPayRentDialog
+import com.example.ui.components.FloatingInkPillNavBar
+import com.example.ui.components.FloatingPillNavItem
 import com.example.ui.components.SubmitMoveOutDialog
 import com.example.ui.screens.CustomerComplaintsScreen
 import com.example.ui.screens.CustomerProfileScreen
 import com.example.ui.screens.CustomerRentScreen
 import com.example.ui.screens.CustomerStayScreen
+import com.example.ui.theme.EditorialHoney
+import com.example.ui.theme.EditorialInk
 import com.example.ui.util.BillingMonthUtil
 import com.example.ui.viewmodel.PgUiState
 import com.example.ui.viewmodel.PgViewModel
@@ -99,54 +103,29 @@ fun CustomerPortalShell(
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 600.dp
+        val fabBottomOffset = if (!useNavRail) 80.dp else 0.dp
+        val snackbarBottomOffset = if (!useNavRail) 84.dp else 0.dp
 
         Scaffold(
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-            contentWindowInsets = WindowInsets.safeDrawing,
-            bottomBar = {
-                if (!useNavRail) {
-                    NavigationBar(
-                        windowInsets = WindowInsets.navigationBars,
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                    ) {
-                        CustomerDestination.entries.forEach { dest ->
-                            val selected = currentDestination == dest
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { currentDestination = dest },
-                                icon = {
-                                    BadgedBox(
-                                        badge = {
-                                            when {
-                                                dest == CustomerDestination.COMPLAINTS && openComplaints > 0 ->
-                                                    Badge { Text(openComplaints.toString()) }
-                                                dest == CustomerDestination.RENT && hasPendingRent ->
-                                                    Badge()
-                                            }
-                                        }
-                                    ) {
-                                        Icon(
-                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                            contentDescription = stringResource(dest.labelRes)
-                                        )
-                                    }
-                                },
-                                label = { Text(stringResource(dest.labelRes), maxLines = 1) },
-                                modifier = Modifier.testTag(dest.tag)
-                            )
-                        }
-                    }
-                }
+            snackbarHost = {
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier.padding(bottom = snackbarBottomOffset)
+                )
             },
+            contentWindowInsets = WindowInsets.safeDrawing,
+            bottomBar = {},
             floatingActionButton = {
                 if (currentDestination == CustomerDestination.COMPLAINTS && uiState.customerPortal.tenant != null) {
                     ExtendedFloatingActionButton(
                         onClick = { showComplaintDialog = true },
                         icon = { Icon(Icons.Filled.Add, contentDescription = null) },
                         text = { Text(stringResource(R.string.customer_raise_complaint)) },
-                        containerColor = MaterialTheme.colorScheme.secondary,
-                        contentColor = MaterialTheme.colorScheme.onSecondary,
-                        modifier = Modifier.testTag("fab_customer_complaint")
+                        containerColor = EditorialHoney,
+                        contentColor = EditorialInk,
+                        modifier = Modifier
+                            .padding(bottom = fabBottomOffset)
+                            .testTag("fab_customer_complaint")
                     )
                 }
             }
@@ -166,14 +145,24 @@ fun CustomerPortalShell(
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = { currentDestination = dest },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = EditorialInk,
+                                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    indicatorColor = EditorialHoney,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                ),
                                 icon = {
                                     BadgedBox(
                                         badge = {
                                             when {
                                                 dest == CustomerDestination.COMPLAINTS && openComplaints > 0 ->
-                                                    Badge { Text(openComplaints.toString()) }
+                                                    Badge(
+                                                        containerColor = EditorialHoney,
+                                                        contentColor = EditorialInk
+                                                    ) { Text(openComplaints.toString()) }
                                                 dest == CustomerDestination.RENT && hasPendingRent ->
-                                                    Badge()
+                                                    Badge(containerColor = EditorialHoney)
                                             }
                                         }
                                     ) {
@@ -200,8 +189,13 @@ fun CustomerPortalShell(
                         .fillMaxHeight()
                         .widthIn(max = 840.dp)
 
-                    when (currentDestination) {
-                        CustomerDestination.STAY -> {
+                    Crossfade(
+                        targetState = currentDestination,
+                        animationSpec = tween(durationMillis = 210),
+                        label = "customer_tab_transition"
+                    ) { dest ->
+                        when (dest) {
+                            CustomerDestination.STAY -> {
                             CustomerStayScreen(
                                 uiState = uiState,
                                 onSignOut = { viewModel.logout() },
@@ -265,9 +259,34 @@ fun CustomerPortalShell(
                                 modifier = contentModifier
                             )
                         }
+                        }
                     }
                 }
             }
+        }
+
+        if (!useNavRail) {
+            val pillItems = CustomerDestination.entries.map { dest ->
+                FloatingPillNavItem(
+                    id = dest.name,
+                    label = stringResource(dest.labelRes),
+                    selectedIcon = dest.selectedIcon,
+                    unselectedIcon = dest.unselectedIcon,
+                    badgeCount = if (dest == CustomerDestination.COMPLAINTS) openComplaints else 0,
+                    showDot = dest == CustomerDestination.RENT && hasPendingRent,
+                    testTag = dest.tag
+                )
+            }
+            FloatingInkPillNavBar(
+                items = pillItems,
+                selectedId = currentDestination.name,
+                onSelect = { id ->
+                    CustomerDestination.entries.firstOrNull { it.name == id }?.let {
+                        currentDestination = it
+                    }
+                },
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
         }
     }
 

@@ -1,7 +1,5 @@
 package com.example.ui.screens
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -47,9 +45,17 @@ import com.example.R
 import com.example.data.model.RentStatus
 import com.example.data.model.TenantWithDetails
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.MoveOutStatusBadge
+import com.example.ui.components.NestPgCard
 import com.example.ui.components.RentStatusBadge
+import com.example.ui.components.moveOutAccentColor
+import com.example.ui.components.rentStatusAccentColor
 import com.example.ui.theme.DmMonoFontFamily
+import com.example.ui.theme.EditorialHoney
+import com.example.ui.theme.EditorialInk
+import com.example.ui.theme.LocalNestPgDarkTheme
 import com.example.ui.util.BillingMonthUtil
+import com.example.ui.util.ShareReceiptUtil
 import com.example.ui.viewmodel.PgUiState
 
 @Composable
@@ -100,7 +106,7 @@ fun TenantsScreen(
                     }
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("tenant_search_input")
@@ -152,7 +158,7 @@ fun TenantsScreen(
             }
         }
 
-        item { Spacer(Modifier.height(76.dp)) }
+        item { Spacer(Modifier.height(148.dp)) }
     }
 }
 
@@ -164,22 +170,23 @@ private fun TenantCard(
 ) {
     val context = LocalContext.current
     val tenant = item.tenant
+    val accentColor = when {
+        item.activeMoveOutNotice != null -> moveOutAccentColor(item.activeMoveOutNotice.moveOutStatus)
+        tenant.isActive && item.currentMonthRent != null -> rentStatusAccentColor(RentStatus.fromName(item.currentMonthRent.status))
+        else -> null
+    }
 
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        shape = RoundedCornerShape(18.dp),
-        tonalElevation = 1.dp,
-        shadowElevation = 1.dp,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick)
-            .testTag("tenant_card_${tenant.id}")
+    val isDark = LocalNestPgDarkTheme.current
+    NestPgCard(
+        accentColor = accentColor,
+        cornerRadius = 18.dp,
+        onClick = onClick,
+        modifier = Modifier.testTag("tenant_card_${tenant.id}")
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(start = 16.dp, end = 14.dp, top = 14.dp, bottom = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -187,10 +194,10 @@ private fun TenantCard(
                     .size(46.dp)
                     .clip(CircleShape)
                     .background(
-                        if (tenant.isActive) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        when {
+                            tenant.isActive && isDark -> EditorialHoney
+                            tenant.isActive -> EditorialInk
+                            else -> MaterialTheme.colorScheme.surfaceContainerHigh
                         }
                     ),
                 contentAlignment = Alignment.Center
@@ -198,10 +205,10 @@ private fun TenantCard(
                 Text(
                     text = BillingMonthUtil.initialsFor(tenant.fullName),
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = if (tenant.isActive) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
+                    color = when {
+                        tenant.isActive && isDark -> EditorialInk
+                        tenant.isActive -> EditorialHoney
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
                     }
                 )
             }
@@ -227,6 +234,9 @@ private fun TenantCard(
                     if (tenant.isActive && item.currentMonthRent != null) {
                         RentStatusBadge(RentStatus.fromName(item.currentMonthRent.status))
                     }
+                    item.activeMoveOutNotice?.let { notice ->
+                        MoveOutStatusBadge(notice.moveOutStatus)
+                    }
                 }
                 Text(
                     text = "Room ${item.roomNumber} · ${tenant.bedLabel} · ${BillingMonthUtil.formatCurrency(tenant.monthlyRent, currencySymbol)}/mo",
@@ -246,10 +256,7 @@ private fun TenantCard(
             Spacer(Modifier.width(8.dp))
 
             FilledTonalIconButton(
-                onClick = {
-                    val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${tenant.phone}"))
-                    context.startActivity(intent)
-                }
+                onClick = { ShareReceiptUtil.dialPhoneSafely(context, tenant.phone) }
             ) {
                 Icon(
                     imageVector = Icons.Filled.Call,

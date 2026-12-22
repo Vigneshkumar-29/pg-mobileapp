@@ -1,7 +1,10 @@
 package com.example.ui.util
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import com.example.data.model.PgProfileEntity
 import com.example.data.model.RentRecordEntity
 import com.example.data.model.RentRecordWithDetails
@@ -148,5 +151,19 @@ object ShareReceiptUtil {
             putExtra(Intent.EXTRA_TEXT, text)
         }
         context.startActivity(Intent.createChooser(shareIntent, "Share Overdue Reminders"))
+    }
+
+    fun dialPhoneSafely(context: Context, phone: String) {
+        val cleaned = phone.trim()
+        if (cleaned.isBlank()) {
+            Toast.makeText(context, "Phone number not added yet", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$cleaned"))
+            context.startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(context, "No phone dialer available on this device", Toast.LENGTH_SHORT).show()
+        }
     }
 }

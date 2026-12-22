@@ -114,7 +114,8 @@ val NestPgTypography = Typography(
         fontFamily = DmMonoFontFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
-        lineHeight = 14.sp,
-        letterSpacing = 0.4.sp
+        lineHeight = 15.sp,
+        letterSpacing = 0.35.sp,
+        fontFeatureSettings = "tnum"
     )
 )

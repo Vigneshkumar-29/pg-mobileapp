@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -37,9 +38,11 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -83,6 +86,8 @@ import com.example.data.model.LateFeeType
 import com.example.data.model.PgProfileEntity
 import com.example.data.model.ThemeMode
 import com.example.ui.components.ChangeOwnerPinDialog
+import com.example.ui.components.ConfirmActionDialog
+import com.example.ui.components.NestPgCard
 import com.example.ui.components.ThemeModeSelector
 import com.example.ui.theme.DmMonoFontFamily
 import com.example.ui.util.ShareQrPosterUtil
@@ -101,6 +106,7 @@ fun OwnerProfileSettingsScreen(
     onChangePin: (currentPin: String, newPin: String, onResult: (Result<Unit>) -> Unit) -> Unit,
     onExportBackup: () -> Unit,
     onRestoreBackup: () -> Unit,
+    onResetDemoData: () -> Unit = {},
     onSignOut: () -> Unit,
     onNotify: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -125,6 +131,7 @@ fun OwnerProfileSettingsScreen(
     var lateFeeAmountText by remember(profile.lateFeeAmount) { mutableStateOf(profile.lateFeeAmount.toString()) }
 
     var showChangePinDialog by remember { mutableStateOf(false) }
+    var showResetDemoConfirm by remember { mutableStateOf(false) }
     var isSharingPoster by remember { mutableStateOf(false) }
 
     val effectiveUpi = upiId.trim()
@@ -212,12 +219,7 @@ fun OwnerProfileSettingsScreen(
             ) {
                 // 1. Owner & Property Identity Card
                 item {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        shape = RoundedCornerShape(22.dp),
-                        tonalElevation = 1.dp,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                    NestPgCard(cornerRadius = 20.dp) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -369,12 +371,7 @@ fun OwnerProfileSettingsScreen(
 
                 // 2. Payments & Shareable UPI QR Poster Card
                 item {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        shape = RoundedCornerShape(22.dp),
-                        tonalElevation = 1.dp,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                    NestPgCard(cornerRadius = 20.dp) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -415,6 +412,7 @@ fun OwnerProfileSettingsScreen(
                                     Surface(
                                         color = Color.White,
                                         shape = RoundedCornerShape(18.dp),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                         tonalElevation = 0.dp
                                     ) {
                                         Image(
@@ -510,12 +508,7 @@ fun OwnerProfileSettingsScreen(
 
                 // 3. Billing & Late Fee Rules Card
                 item {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        shape = RoundedCornerShape(22.dp),
-                        tonalElevation = 1.dp,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                    NestPgCard(cornerRadius = 20.dp) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -657,12 +650,7 @@ fun OwnerProfileSettingsScreen(
 
                 // 5. Security Card
                 item {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        shape = RoundedCornerShape(22.dp),
-                        tonalElevation = 1.dp,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                    NestPgCard(cornerRadius = 20.dp) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -707,12 +695,7 @@ fun OwnerProfileSettingsScreen(
 
                 // 6. Offline Backup & Restore Card
                 item {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        shape = RoundedCornerShape(22.dp),
-                        tonalElevation = 1.dp,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                    NestPgCard(cornerRadius = 20.dp) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -756,6 +739,30 @@ fun OwnerProfileSettingsScreen(
                                     Text("Restore")
                                 }
                             }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = "Demo Showcase Data",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Reload fresh sample rooms, active residents, an overdue previous-month bill, UTR verification item, move-out notice, and issues. Your PIN and theme stay saved.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { showResetDemoConfirm = true },
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_reset_demo_data_button")
+                            ) {
+                                Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.action_reset_demo_data))
+                            }
                         }
                     }
                 }
@@ -795,6 +802,21 @@ fun OwnerProfileSettingsScreen(
         ChangeOwnerPinDialog(
             onDismiss = { showChangePinDialog = false },
             onChangePin = onChangePin
+        )
+    }
+
+    if (showResetDemoConfirm) {
+        ConfirmActionDialog(
+            title = "Reset Demo Data?",
+            message = "This replaces all current rooms, residents, rent bills, move-out notices, and issues with fresh demo records (including an overdue previous-month bill). Your Owner PIN and theme preference will be kept.",
+            confirmLabel = "Reset Demo",
+            isDestructive = true,
+            confirmTestTag = "confirm_reset_demo_button",
+            onDismiss = { showResetDemoConfirm = false },
+            onConfirm = {
+                showResetDemoConfirm = false
+                onResetDemoData()
+            }
         )
     }
 }

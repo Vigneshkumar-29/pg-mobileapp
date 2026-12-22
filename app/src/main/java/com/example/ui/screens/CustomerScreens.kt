@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
-import android.content.Intent
-import android.net.Uri
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -45,16 +44,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,16 +68,43 @@ import com.example.data.model.MoveOutNoticeEntity
 import com.example.data.model.MoveOutStatus
 import com.example.data.model.RentRecordEntity
 import com.example.data.model.RentStatus
+import com.example.ui.components.AmberCapPillButton
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.FolderTabOption
+import com.example.ui.components.FolderTabbedTray
+import com.example.ui.components.GreetingHeaderRow
+import com.example.ui.components.HeaderCircleIconButton
 import com.example.ui.components.IssueStatusBadge
 import com.example.ui.components.MoveOutStatusBadge
+import com.example.ui.components.NestPgCard
 import com.example.ui.components.PriorityBadge
 import com.example.ui.components.RentStatusBadge
+import com.example.ui.components.SplitMetricCard
 import com.example.ui.components.StatusPill
+import com.example.ui.components.StepProgressTracker
+import com.example.ui.components.issueStatusAccentColor
+import com.example.ui.components.moveOutAccentColor
+import com.example.ui.components.rentStatusAccentColor
 import com.example.ui.theme.DmMonoFontFamily
+import com.example.ui.theme.EditorialHoney
+import com.example.ui.theme.EditorialHoneyDeep
+import com.example.ui.theme.EditorialInk
+import com.example.ui.theme.LocalNestPgDarkTheme
 import com.example.ui.util.BillingMonthUtil
 import com.example.ui.util.ShareReceiptUtil
 import com.example.ui.viewmodel.PgUiState
+
+private enum class StayDeskTab(val label: String) {
+    ROOM("My Room"),
+    MOVE_OUT("Move-Out"),
+    DESK("PG Desk")
+}
+
+private enum class CustomerIssueTab(val label: String) {
+    ALL("All"),
+    ACTIVE("Active"),
+    RESOLVED("Resolved")
+}
 
 @Composable
 fun CustomerStayScreen(
@@ -115,472 +142,327 @@ fun CustomerStayScreen(
         return
     }
 
+    var selectedStayTab by remember { mutableStateOf(StayDeskTab.ROOM) }
+    val currentRent = portal.currentMonthRent
+    val isPaid = portal.isCurrentMonthPaid
+    val isVerifying = portal.isCurrentMonthVerifying
+    val status = portal.currentMonthStatus
+    val balance = portal.currentMonthBalance
+    val activeMonthLabel = BillingMonthUtil.formatMonthLabel(
+        currentRent?.billingMonth ?: portal.currentBillingMonth.ifBlank { BillingMonthUtil.currentMonthKey() }
+    )
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Personalized Resident Hero Banner
+        // 1. Editorial Resident Greeting Header
         item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(172.dp)
-                    .clip(RoundedCornerShape(24.dp))
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_pg_hero_1797341423109),
-                    contentDescription = stringResource(R.string.cd_hero_banner),
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(Color(0x550E2D2B), Color(0xDD0B2422))
-                            )
-                        )
-                )
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            color = Color(0xCCDA6941),
-                            contentColor = Color.White,
-                            shape = RoundedCornerShape(999.dp)
-                        ) {
-                            Text(
-                                text = "RESIDENT · ${room?.let { "ROOM ${it.roomNumber}" } ?: "ASSIGNED"}",
-                                fontFamily = DmMonoFontFamily,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                            )
-                        }
-
-                        FilledTonalIconButton(
-                            onClick = onSignOut,
-                            colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = Color(0xAA102C2A),
-                                contentColor = Color.White
-                            ),
-                            modifier = Modifier.testTag("customer_sign_out_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Logout,
-                                contentDescription = stringResource(R.string.cd_sign_out)
-                            )
-                        }
-                    }
-
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(
-                            text = "Welcome, ${tenant.fullName.substringBefore(" ")}",
-                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "${profile.propertyName} · ${tenant.bedLabel}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color(0xFFE5F2F0),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+            GreetingHeaderRow(
+                initials = BillingMonthUtil.initialsFor(tenant.fullName),
+                greeting = "Hey,",
+                displayName = tenant.fullName.substringBefore(" "),
+                subtitleBadge = room?.let { "ROOM ${it.roomNumber}" } ?: tenant.bedLabel.uppercase(),
+                trailingActions = {
+                    HeaderCircleIconButton(
+                        icon = Icons.AutoMirrored.Filled.Logout,
+                        contentDescription = stringResource(R.string.cd_sign_out),
+                        onClick = onSignOut,
+                        testTag = "customer_sign_out_button"
+                    )
                 }
-            }
-        }
-
-        // Room & Stay Card
-        item {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                shape = RoundedCornerShape(22.dp),
-                tonalElevation = 1.dp,
-                shadowElevation = 1.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text(
-                                text = "My Room & Bed",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                            )
-                            Text(
-                                text = if (room != null) {
-                                    "Room ${room.roomNumber} · Floor ${room.floor} · ${room.sharingLabel}"
-                                } else {
-                                    tenant.bedLabel
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        StatusPill(
-                            text = tenant.bedLabel,
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        StayMetricChip(
-                            label = "Monthly Rent",
-                            value = BillingMonthUtil.formatCurrency(tenant.monthlyRent, currency),
-                            modifier = Modifier.weight(1f)
-                        )
-                        StayMetricChip(
-                            label = "Deposit Held",
-                            value = BillingMonthUtil.formatCurrency(tenant.securityDeposit, currency),
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Checked in ${BillingMonthUtil.formatDate(tenant.checkInDateMillis)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (room?.hasAc == true) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Filled.AcUnit,
-                                        contentDescription = "AC",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Spacer(Modifier.width(3.dp))
-                                    Text("AC", style = MaterialTheme.typography.labelSmall)
-                                }
-                            }
-                            if (room?.hasAttachedBath == true) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Bathroom,
-                                        contentDescription = "Attached Bathroom",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Spacer(Modifier.width(3.dp))
-                                    Text("Bath", style = MaterialTheme.typography.labelSmall)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Current Rent Status Card
-        item {
-            val currentRent = portal.currentMonthRent
-            val isPaid = portal.isCurrentMonthPaid
-            val isVerifying = portal.isCurrentMonthVerifying
-            val status = portal.currentMonthStatus
-            val balance = portal.currentMonthBalance
-            val activeMonthLabel = BillingMonthUtil.formatMonthLabel(
-                currentRent?.billingMonth ?: portal.currentBillingMonth.ifBlank { BillingMonthUtil.currentMonthKey() }
-            )
-
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                shape = RoundedCornerShape(22.dp),
-                tonalElevation = 1.dp,
-                shadowElevation = 1.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .clickable(onClick = onOpenRentTab)
-                    .testTag("customer_rent_summary_card")
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text(
-                                text = "Rent · $activeMonthLabel",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                            )
-                            Text(
-                                text = "Due by day ${profile.rentDueDay} · Set by PG Owner",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        RentStatusBadge(status)
-                    }
-
-                    if (currentRent != null && currentRent.hasVariableCharges) {
-                        val breakdown = buildList {
-                            add("Base ${BillingMonthUtil.formatCurrency(currentRent.effectiveBaseRent, currency)}")
-                            if (currentRent.electricityCharge != 0) {
-                                add("Elec +${BillingMonthUtil.formatCurrency(currentRent.electricityCharge, currency)}")
-                            }
-                            if (currentRent.lateFeeApplied > 0) {
-                                add("Late +${BillingMonthUtil.formatCurrency(currentRent.lateFeeApplied, currency)}")
-                            }
-                            if (currentRent.extraAdjustment != 0) {
-                                val sign = if (currentRent.extraAdjustment > 0) "+" else "-"
-                                add("Adj $sign${BillingMonthUtil.formatCurrency(kotlin.math.abs(currentRent.extraAdjustment), currency)}")
-                            }
-                        }.joinToString(" · ")
-                        Text(
-                            text = breakdown,
-                            fontFamily = DmMonoFontFamily,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Bottom
-                    ) {
-                        Column {
-                            Text(
-                                text = when {
-                                    isPaid -> "Verified Paid"
-                                    isVerifying -> "Awaiting Owner Check"
-                                    else -> "Amount Due"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = when {
-                                    isPaid -> BillingMonthUtil.formatCurrency(portal.currentMonthAmountPaid, currency)
-                                    isVerifying -> BillingMonthUtil.formatCurrency(
-                                        currentRent?.submittedAmount?.takeIf { it > 0 } ?: balance,
-                                        currency
-                                    )
-                                    else -> BillingMonthUtil.formatCurrency(balance, currency)
-                                },
-                                fontFamily = DmMonoFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 22.sp,
-                                color = if (isPaid) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.secondary
-                                }
-                            )
-                        }
-                        when {
-                            isPaid && currentRent != null -> {
-                                FilledTonalButton(
-                                    onClick = {
-                                        ShareReceiptUtil.shareRentReceipt(
-                                            context = context,
-                                            profile = profile,
-                                            tenantName = tenant.fullName,
-                                            roomNumber = room?.roomNumber ?: "-",
-                                            bedLabel = tenant.bedLabel,
-                                            record = currentRent
-                                        )
-                                    },
-                                    modifier = Modifier.testTag("customer_stay_share_receipt_button")
-                                ) {
-                                    Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Receipt")
-                                }
-                            }
-                            isVerifying -> {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.HourglassTop,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = "Verifying UTR",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                            !isPaid && balance > 0 -> {
-                                Button(
-                                    onClick = onPayCurrentMonthRent,
-                                    modifier = Modifier.testTag("customer_stay_pay_rent_button")
-                                ) {
-                                    Icon(Icons.Filled.Payments, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(stringResource(R.string.customer_pay_rent))
-                                }
-                            }
-                            else -> {
-                                TextButton(onClick = onOpenRentTab) {
-                                    Text("View Rent")
-                                }
-                            }
-                        }
-                    }
-
-                    if (isVerifying && currentRent != null) {
-                        Text(
-                            text = "Submitted via ${currentRent.submittedMode.ifBlank { "UPI" }} · UTR: ${currentRent.submittedRef}",
-                            fontFamily = DmMonoFontFamily,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else if (currentRent != null && currentRent.note.startsWith("Payment flagged:")) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.WarningAmber,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onErrorContainer,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = currentRent.note,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onErrorContainer
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Move-Out Notice & Deposit Protection Card
-        item {
-            CustomerMoveOutCard(
-                depositHeld = tenant.securityDeposit,
-                pendingBalance = portal.currentPendingBalance,
-                notice = portal.moveOutNotice,
-                currencySymbol = currency,
-                onSubmitMoveOut = onSubmitMoveOut,
-                onCancelMoveOut = onCancelMoveOut
             )
         }
 
-        // Quick Actions Row
+        // 2. Split Dual-Metric Summary Card (Rent Due | Deposit Held)
+        item {
+            val isDark = LocalNestPgDarkTheme.current
+            SplitMetricCard(
+                emblemIcon = Icons.Filled.Bed,
+                leftLabel = when {
+                    isPaid -> "$activeMonthLabel Paid"
+                    isVerifying -> "Awaiting Check"
+                    else -> "Rent Due"
+                },
+                leftValue = when {
+                    isPaid -> BillingMonthUtil.formatCurrency(portal.currentMonthAmountPaid, currency)
+                    isVerifying -> BillingMonthUtil.formatCurrency(
+                        currentRent?.submittedAmount?.takeIf { it > 0 } ?: balance,
+                        currency
+                    )
+                    else -> BillingMonthUtil.formatCurrency(balance, currency)
+                },
+                leftCaption = when {
+                    isPaid -> "Verified receipt ready"
+                    isVerifying -> "UTR submitted"
+                    else -> "Due day ${profile.rentDueDay}"
+                },
+                rightValueColor = MaterialTheme.colorScheme.onSurface,
+                onLeftClick = onOpenRentTab,
+                rightLabel = "Deposit Held",
+                rightValue = BillingMonthUtil.formatCurrency(tenant.securityDeposit, currency),
+                rightCaption = tenant.bedLabel,
+                onRightClick = { selectedStayTab = StayDeskTab.MOVE_OUT },
+                modifier = Modifier.testTag("customer_rent_summary_card")
+            )
+            @Suppress("UNUSED_EXPRESSION")
+            isDark
+        }
+
+        // 3. Signature Dual Ink-Black + Amber-Cap Pill CTAs
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                CustomerQuickTile(
-                    icon = Icons.Filled.Build,
-                    label = stringResource(R.string.customer_raise_complaint),
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    onClick = onRaiseComplaint,
-                    testTag = "customer_quick_complaint",
-                    modifier = Modifier.weight(1f)
-                )
-                CustomerQuickTile(
-                    icon = Icons.Filled.Call,
-                    label = stringResource(R.string.customer_call_manager),
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                AmberCapPillButton(
+                    label = when {
+                        isPaid && currentRent != null -> "Receipt"
+                        isVerifying -> "View Rent"
+                        else -> "Pay Rent"
+                    },
+                    icon = if (isPaid && currentRent != null) Icons.Filled.Share else Icons.Filled.Payments,
                     onClick = {
-                        if (profile.managerPhone.isNotBlank()) {
-                            val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${profile.managerPhone}"))
-                            context.startActivity(intent)
+                        when {
+                            isPaid && currentRent != null -> {
+                                ShareReceiptUtil.shareRentReceipt(
+                                    context = context,
+                                    profile = profile,
+                                    tenantName = tenant.fullName,
+                                    roomNumber = room?.roomNumber ?: "-",
+                                    bedLabel = tenant.bedLabel,
+                                    record = currentRent
+                                )
+                            }
+                            !isPaid && !isVerifying && balance > 0 -> onPayCurrentMonthRent()
+                            else -> onOpenRentTab()
                         }
                     },
-                    testTag = "customer_quick_call_manager",
+                    testTag = if (isPaid) "customer_stay_share_receipt_button" else "customer_stay_pay_rent_button",
+                    modifier = Modifier.weight(1f)
+                )
+                AmberCapPillButton(
+                    label = "Raise Issue",
+                    icon = Icons.Filled.Build,
+                    onClick = onRaiseComplaint,
+                    useLightCap = true,
+                    testTag = "customer_quick_complaint",
                     modifier = Modifier.weight(1f)
                 )
             }
         }
 
-        // Compact PG Management Contact Card
-        item {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+        // Payment flagged / verification notice banner if active
+        if (currentRent != null && (isVerifying || currentRent.note.startsWith("Payment flagged:"))) {
+            item {
+                val flagged = !isVerifying && currentRent.note.startsWith("Payment flagged:")
+                NestPgCard(
+                    containerColor = if (flagged) {
+                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
+                    } else {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    },
+                    borderColor = if (flagged) {
+                        MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant
+                    },
+                    cornerRadius = 18.dp
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = profile.managerName.ifBlank { "PG Management Desk" },
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (flagged) Icons.Filled.WarningAmber else Icons.Filled.HourglassTop,
+                            contentDescription = null,
+                            tint = if (flagged) MaterialTheme.colorScheme.onErrorContainer else EditorialInk,
+                            modifier = Modifier.size(20.dp)
                         )
                         Text(
-                            text = profile.address.ifBlank { profile.propertyName },
+                            text = if (flagged) {
+                                currentRent.note
+                            } else {
+                                "Submitted via ${currentRent.submittedMode.ifBlank { "UPI" }} · UTR: ${currentRent.submittedRef}. Waiting for owner check."
+                            },
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                            color = if (flagged) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface
                         )
                     }
-                    if (profile.managerPhone.isNotBlank()) {
-                        Spacer(Modifier.width(10.dp))
-                        FilledTonalButton(
-                            onClick = {
-                                val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${profile.managerPhone}"))
-                                context.startActivity(intent)
+                }
+            }
+        }
+
+        // 4. Signature Folder-Tabbed Honey-Gold Resident Tray
+        item {
+            val stayTabs = listOf(
+                FolderTabOption(StayDeskTab.ROOM.name, StayDeskTab.ROOM.label, testTag = "stay_tab_room"),
+                FolderTabOption(
+                    StayDeskTab.MOVE_OUT.name,
+                    StayDeskTab.MOVE_OUT.label,
+                    count = if (portal.moveOutNotice != null) 1 else null,
+                    testTag = "stay_tab_moveout"
+                ),
+                FolderTabOption(StayDeskTab.DESK.name, StayDeskTab.DESK.label, testTag = "stay_tab_desk")
+            )
+
+            FolderTabbedTray(
+                tabs = stayTabs,
+                selectedTabId = selectedStayTab.name,
+                onSelectTab = { id ->
+                    StayDeskTab.entries.firstOrNull { it.name == id }?.let { selectedStayTab = it }
+                },
+                title = profile.propertyName.ifBlank { "My Residence" }
+            ) {
+                when (selectedStayTab) {
+                    StayDeskTab.ROOM -> {
+                        NestPgCard(cornerRadius = 18.dp) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column {
+                                        Text(
+                                            text = "My Room & Bed",
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                        )
+                                        Text(
+                                            text = if (room != null) {
+                                                "Room ${room.roomNumber} · Floor ${room.floor} · ${room.sharingLabel}"
+                                            } else {
+                                                tenant.bedLabel
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    StatusPill(
+                                        text = tenant.bedLabel,
+                                        containerColor = EditorialInk,
+                                        contentColor = EditorialHoney
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    StayMetricChip(
+                                        label = "Monthly Rent",
+                                        value = BillingMonthUtil.formatCurrency(tenant.monthlyRent, currency),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    StayMetricChip(
+                                        label = "Check-In",
+                                        value = BillingMonthUtil.formatDate(tenant.checkInDateMillis),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    RentStatusBadge(status)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (room?.hasAc == true) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.AcUnit,
+                                                    contentDescription = "AC",
+                                                    tint = MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                                Spacer(Modifier.width(3.dp))
+                                                Text("AC", style = MaterialTheme.typography.labelSmall)
+                                            }
+                                        }
+                                        if (room?.hasAttachedBath == true) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Bathroom,
+                                                    contentDescription = "Attached Bathroom",
+                                                    tint = MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                                Spacer(Modifier.width(3.dp))
+                                                Text("Bath", style = MaterialTheme.typography.labelSmall)
+                                            }
+                                        }
+                                    }
+                                }
                             }
-                        ) {
-                            Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Call", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+
+                    StayDeskTab.MOVE_OUT -> {
+                        CustomerMoveOutCard(
+                            depositHeld = tenant.securityDeposit,
+                            pendingBalance = portal.currentPendingBalance,
+                            notice = portal.moveOutNotice,
+                            currencySymbol = currency,
+                            onSubmitMoveOut = onSubmitMoveOut,
+                            onCancelMoveOut = onCancelMoveOut
+                        )
+                    }
+
+                    StayDeskTab.DESK -> {
+                        NestPgCard(cornerRadius = 18.dp) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Column {
+                                    Text(
+                                        text = profile.managerName.ifBlank { "PG Management Desk" },
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                    )
+                                    Text(
+                                        text = profile.address.ifBlank { profile.propertyName },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (profile.managerPhone.isNotBlank()) {
+                                        Text(
+                                            text = profile.managerPhone,
+                                            fontFamily = DmMonoFontFamily,
+                                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                                if (profile.managerPhone.isNotBlank()) {
+                                    Button(
+                                        onClick = { ShareReceiptUtil.dialPhoneSafely(context, profile.managerPhone) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("customer_quick_call_manager")
+                                    ) {
+                                        Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(stringResource(R.string.customer_call_manager))
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
 
-        item { Spacer(Modifier.height(16.dp)) }
+        item { Spacer(Modifier.height(104.dp)) }
     }
 }
 
@@ -593,17 +475,14 @@ private fun CustomerMoveOutCard(
     onSubmitMoveOut: () -> Unit,
     onCancelMoveOut: (MoveOutNoticeEntity) -> Unit
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        shape = RoundedCornerShape(22.dp),
-        tonalElevation = 1.dp,
-        shadowElevation = 1.dp,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("customer_moveout_card")
+    val accentColor = notice?.let { moveOutAccentColor(it.moveOutStatus) }
+    NestPgCard(
+        accentColor = accentColor,
+        cornerRadius = 20.dp,
+        modifier = Modifier.testTag("customer_moveout_card")
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(start = if (accentColor != null) 18.dp else 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
@@ -651,9 +530,24 @@ private fun CustomerMoveOutCard(
                 } else {
                     (notice.depositHeld - pendingBalance).coerceAtLeast(0)
                 }
+                if (notice.moveOutStatus != MoveOutStatus.CANCELLED) {
+                    val moveOutStep = when (notice.moveOutStatus) {
+                        MoveOutStatus.REQUESTED -> 0
+                        MoveOutStatus.APPROVED -> 1
+                        MoveOutStatus.SETTLED -> 2
+                        MoveOutStatus.CANCELLED -> 0
+                    }
+                    StepProgressTracker(
+                        steps = listOf("Requested", "Approved", "Settled"),
+                        activeStepIndex = moveOutStep,
+                        accentColor = moveOutAccentColor(notice.moveOutStatus),
+                        modifier = Modifier.padding(vertical = 2.dp)
+                    )
+                }
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -756,10 +650,11 @@ fun CustomerRentScreen(
         }
 
         item {
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier.fillMaxWidth()
+            val isDark = LocalNestPgDarkTheme.current
+            NestPgCard(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                borderColor = MaterialTheme.colorScheme.outlineVariant,
+                cornerRadius = 22.dp
             ) {
                 Row(
                     modifier = Modifier
@@ -774,7 +669,7 @@ fun CustomerRentScreen(
                             fontFamily = DmMonoFontFamily,
                             fontWeight = FontWeight.Bold,
                             fontSize = 20.sp,
-                            color = MaterialTheme.colorScheme.primary
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -784,7 +679,11 @@ fun CustomerRentScreen(
                             fontFamily = DmMonoFontFamily,
                             fontWeight = FontWeight.Bold,
                             fontSize = 20.sp,
-                            color = if (portal.currentPendingBalance > 0) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface
+                            color = if (portal.currentPendingBalance > 0) {
+                                if (isDark) EditorialHoney else EditorialHoneyDeep
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
                         )
                     }
                     Column(horizontalAlignment = Alignment.End) {
@@ -804,10 +703,11 @@ fun CustomerRentScreen(
         // If Owner hasn't generated this month's bill yet, still let Customer pay their Owner-set monthly rent
         if (hasUnbilledCurrentMonth && tenant != null) {
             item {
-                Surface(
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-                    shape = RoundedCornerShape(20.dp),
-                    modifier = Modifier.fillMaxWidth()
+                NestPgCard(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.48f),
+                    borderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.30f),
+                    accentColor = MaterialTheme.colorScheme.secondary,
+                    cornerRadius = 20.dp
                 ) {
                     Row(
                         modifier = Modifier
@@ -891,7 +791,7 @@ fun CustomerRentScreen(
             }
         }
 
-        item { Spacer(Modifier.height(24.dp)) }
+        item { Spacer(Modifier.height(104.dp)) }
     }
 }
 
@@ -904,20 +804,17 @@ private fun CustomerRentReceiptCard(
 ) {
     val status = RentStatus.fromName(record.status)
     val balance = (record.amountDue - record.amountPaid).coerceAtLeast(0)
+    val accentColor = rentStatusAccentColor(status)
 
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        shape = RoundedCornerShape(18.dp),
-        tonalElevation = 1.dp,
-        shadowElevation = 1.dp,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("customer_rent_receipt_${record.id}")
+    NestPgCard(
+        accentColor = accentColor,
+        cornerRadius = 18.dp,
+        modifier = Modifier.testTag("customer_rent_receipt_${record.id}")
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(start = 16.dp, end = 14.dp, top = 14.dp, bottom = 14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
@@ -954,27 +851,60 @@ private fun CustomerRentReceiptCard(
                 )
             }
 
+            // Fintech receipt row: paid breakdown left, prominent status amount right
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.Bottom
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Paid ${BillingMonthUtil.formatCurrency(record.amountPaid, currencySymbol)} / ${BillingMonthUtil.formatCurrency(record.amountDue, currencySymbol)}",
+                        text = "Paid ${BillingMonthUtil.formatCurrency(record.amountPaid, currencySymbol)} of ${BillingMonthUtil.formatCurrency(record.amountDue, currencySymbol)}",
                         fontFamily = DmMonoFontFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        style = MaterialTheme.typography.bodyMedium
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     if (balance > 0 && status != RentStatus.VERIFYING) {
                         Text(
-                            text = "Due ${BillingMonthUtil.formatCurrency(balance, currencySymbol)}",
-                            fontFamily = DmMonoFontFamily,
-                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.secondary
+                            text = "Tap Pay Now to settle",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
+                Spacer(Modifier.width(12.dp))
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = when (status) {
+                            RentStatus.PAID -> "PAID"
+                            RentStatus.VERIFYING -> "SUBMITTED"
+                            else -> "DUE"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = when (status) {
+                            RentStatus.PAID -> BillingMonthUtil.formatCurrency(record.amountPaid, currencySymbol)
+                            RentStatus.VERIFYING -> BillingMonthUtil.formatCurrency(
+                                record.submittedAmount.takeIf { it > 0 } ?: balance,
+                                currencySymbol
+                            )
+                            else -> BillingMonthUtil.formatCurrency(balance, currencySymbol)
+                        },
+                        fontFamily = DmMonoFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp,
+                        color = accentColor
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 when {
                     status == RentStatus.PAID -> {
                         FilledTonalButton(
@@ -984,7 +914,12 @@ private fun CustomerRentReceiptCard(
                         ) {
                             Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Receipt", style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                text = "Receipt",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
                     status == RentStatus.VERIFYING -> {
@@ -995,25 +930,27 @@ private fun CustomerRentReceiptCard(
                             Icon(
                                 imageVector = Icons.Filled.HourglassTop,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
+                                tint = accentColor,
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
                                 text = "Verifying",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.primary
+                                color = accentColor
                             )
                         }
                     }
                     balance > 0 -> {
                         Button(
                             onClick = onPayNow,
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                             modifier = Modifier.testTag("customer_pay_invoice_${record.id}")
                         ) {
                             Text(
                                 text = stringResource(R.string.customer_pay_now),
-                                style = MaterialTheme.typography.labelMedium
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -1083,6 +1020,14 @@ fun CustomerComplaintsScreen(
 ) {
     val portal = uiState.customerPortal
     val issues = portal.myIssues
+    var selectedTab by remember { mutableStateOf(CustomerIssueTab.ALL) }
+    val activeIssues = issues.filter { IssueStatus.fromName(it.status) != IssueStatus.RESOLVED }
+    val resolvedIssues = issues.filter { IssueStatus.fromName(it.status) == IssueStatus.RESOLVED }
+    val visibleIssues = when (selectedTab) {
+        CustomerIssueTab.ALL -> issues
+        CustomerIssueTab.ACTIVE -> activeIssues
+        CustomerIssueTab.RESOLVED -> resolvedIssues
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -1105,23 +1050,37 @@ fun CustomerComplaintsScreen(
             }
         }
 
-        if (issues.isEmpty()) {
-            item {
-                EmptyStateCard(
-                    icon = Icons.Filled.Build,
-                    title = "No complaints raised yet",
-                    subtitle = "Need plumbing, Wi-Fi, electrical, or housekeeping help? Log a request and track when the PG Owner resolves it.",
-                    primaryActionLabel = stringResource(R.string.customer_raise_complaint),
-                    onPrimaryAction = onRaiseComplaint
-                )
-            }
-        } else {
-            items(issues, key = { it.id }) { issue ->
-                CustomerComplaintCard(issue = issue)
+        item {
+            val tabs = listOf(
+                FolderTabOption(CustomerIssueTab.ALL.name, "All", count = issues.size, testTag = "cissue_tab_all"),
+                FolderTabOption(CustomerIssueTab.ACTIVE.name, "Active", count = activeIssues.size, testTag = "cissue_tab_active"),
+                FolderTabOption(CustomerIssueTab.RESOLVED.name, "Resolved", count = resolvedIssues.size, testTag = "cissue_tab_resolved")
+            )
+            FolderTabbedTray(
+                tabs = tabs,
+                selectedTabId = selectedTab.name,
+                onSelectTab = { id ->
+                    CustomerIssueTab.entries.firstOrNull { it.name == id }?.let { selectedTab = it }
+                },
+                title = "My Requests"
+            ) {
+                if (visibleIssues.isEmpty()) {
+                    EmptyStateCard(
+                        icon = Icons.Filled.Build,
+                        title = if (issues.isEmpty()) "No complaints raised yet" else "No ${selectedTab.label.lowercase()} complaints",
+                        subtitle = "Need plumbing, Wi-Fi, electrical, or housekeeping help? Log a request and track when the PG Owner resolves it.",
+                        primaryActionLabel = stringResource(R.string.customer_raise_complaint),
+                        onPrimaryAction = onRaiseComplaint
+                    )
+                } else {
+                    visibleIssues.forEach { issue ->
+                        CustomerComplaintCard(issue = issue)
+                    }
+                }
             }
         }
 
-        item { Spacer(Modifier.height(76.dp)) }
+        item { Spacer(Modifier.height(148.dp)) }
     }
 }
 
@@ -1129,20 +1088,22 @@ fun CustomerComplaintsScreen(
 private fun CustomerComplaintCard(issue: MaintenanceIssueEntity) {
     val status = IssueStatus.fromName(issue.status)
     val priority = IssuePriority.fromName(issue.priority)
+    val accentColor = issueStatusAccentColor(status)
+    val stepIndex = when (status) {
+        IssueStatus.OPEN -> 0
+        IssueStatus.IN_PROGRESS -> 1
+        IssueStatus.RESOLVED -> 2
+    }
 
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        shape = RoundedCornerShape(18.dp),
-        tonalElevation = 1.dp,
-        shadowElevation = 1.dp,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("customer_complaint_card_${issue.id}")
+    NestPgCard(
+        accentColor = accentColor,
+        cornerRadius = 18.dp,
+        modifier = Modifier.testTag("customer_complaint_card_${issue.id}")
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(start = 16.dp, end = 14.dp, top = 14.dp, bottom = 14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
@@ -1176,6 +1137,14 @@ private fun CustomerComplaintCard(issue: MaintenanceIssueEntity) {
                     style = MaterialTheme.typography.bodyMedium
                 )
             }
+
+            StepProgressTracker(
+                steps = listOf("Open", "In Progress", "Resolved"),
+                activeStepIndex = stepIndex,
+                accentColor = accentColor,
+                modifier = Modifier.padding(vertical = 2.dp)
+            )
+
             if (status == IssueStatus.RESOLVED && issue.resolvedAtMillis != null) {
                 Text(
                     text = "Resolved on ${BillingMonthUtil.formatDate(issue.resolvedAtMillis)}",
@@ -1196,6 +1165,7 @@ private fun StayMetricChip(
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
@@ -1210,51 +1180,6 @@ private fun StayMetricChip(
                 fontWeight = FontWeight.Bold,
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface
-            )
-        }
-    }
-}
-
-@Composable
-private fun CustomerQuickTile(
-    icon: ImageVector,
-    label: String,
-    containerColor: Color,
-    contentColor: Color,
-    onClick: () -> Unit,
-    testTag: String,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        color = containerColor,
-        contentColor = contentColor,
-        shape = RoundedCornerShape(18.dp),
-        modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick)
-            .testTag(testTag)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 14.dp, horizontal = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(contentColor.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(imageVector = icon, contentDescription = label, modifier = Modifier.size(18.dp))
-            }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
             )
         }
     }

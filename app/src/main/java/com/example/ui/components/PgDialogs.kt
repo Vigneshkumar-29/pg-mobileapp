@@ -1,16 +1,19 @@
 package com.example.ui.components
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,8 +27,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.AlertDialog
@@ -36,12 +37,10 @@ import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -58,11 +57,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -72,10 +69,8 @@ import com.example.R
 import com.example.data.model.IdProofType
 import com.example.data.model.IssueCategory
 import com.example.data.model.IssuePriority
-import com.example.data.model.LateFeeType
 import com.example.data.model.MaintenanceIssueEntity
 import com.example.data.model.PaymentMode
-import com.example.data.model.PgProfileEntity
 import com.example.data.model.RoomEntity
 import com.example.data.model.RoomWithOccupancy
 import com.example.data.model.TenantEntity
@@ -87,6 +82,7 @@ import com.example.ui.util.UpiQrUtil
 @Composable
 fun RoomFormDialog(
     initialRoom: RoomEntity? = null,
+    existingRooms: List<RoomWithOccupancy> = emptyList(),
     currencySymbol: String,
     onDismiss: () -> Unit,
     onSave: (RoomEntity) -> Unit
@@ -154,7 +150,10 @@ fun RoomFormDialog(
                         listOf(1, 2, 3, 4, 6).forEach { count ->
                             FilterChip(
                                 selected = totalBeds == count,
-                                onClick = { totalBeds = count },
+                                onClick = {
+                                    totalBeds = count
+                                    errorMessage = null
+                                },
                                 label = { Text(if (count == 1) "1 (Single)" else "$count Beds") }
                             )
                         }
@@ -227,8 +226,19 @@ fun RoomFormDialog(
                     val rent = rentText.toIntOrNull() ?: 0
                     val deposit = depositText.toIntOrNull() ?: 0
                     val floor = floorText.toIntOrNull() ?: 0
+                    val duplicateRoom = existingRooms.any { item ->
+                        item.room.id != (initialRoom?.id ?: -1L) &&
+                            item.room.roomNumber.trim().equals(trimmedNum, ignoreCase = true)
+                    }
+                    val occupiedBeds = initialRoom?.let { editing ->
+                        existingRooms.firstOrNull { it.room.id == editing.id }?.occupiedBeds ?: 0
+                    } ?: 0
                     when {
                         trimmedNum.isEmpty() -> errorMessage = "Please enter a room number."
+                        duplicateRoom -> errorMessage = "Room $trimmedNum already exists."
+                        initialRoom != null && totalBeds < occupiedBeds -> {
+                            errorMessage = "Room $trimmedNum currently has $occupiedBeds occupied bed${if (occupiedBeds == 1) "" else "s"}. Vacate a resident first."
+                        }
                         rent <= 0 -> errorMessage = "Please enter a valid monthly rent."
                         else -> onSave(
                             RoomEntity(
@@ -413,14 +423,20 @@ fun TenantFormDialog(
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedTextField(
                             value = bedLabel,
-                            onValueChange = { bedLabel = it },
+                            onValueChange = {
+                                bedLabel = it
+                                errorMessage = null
+                            },
                             label = { Text(stringResource(R.string.label_bed_label)) },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
                         OutlinedTextField(
                             value = monthlyRentText,
-                            onValueChange = { monthlyRentText = it.filter { ch -> ch.isDigit() } },
+                            onValueChange = {
+                                monthlyRentText = it.filter { ch -> ch.isDigit() }
+                                errorMessage = null
+                            },
                             label = { Text("Rent ($currencySymbol)") },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -497,19 +513,43 @@ fun TenantFormDialog(
                     onClick = {
                         val name = fullName.trim()
                         val phoneTrimmed = phone.trim()
-                        val room = selectedRoom?.room
+                        val phoneDigits = phoneTrimmed.filter(Char::isDigit)
+                        val roomItem = selectedRoom
+                        val room = roomItem?.room
                         val rent = monthlyRentText.toIntOrNull() ?: 0
                         val deposit = depositText.toIntOrNull() ?: 0
+                        val effectiveBedLabel = bedLabel.trim().ifEmpty { "Bed A" }
+                        val editingId = initialTenant?.id ?: -1L
+                        val duplicatePhoneTenant = if (phoneDigits.isNotEmpty()) {
+                            rooms.flatMap { it.activeTenants }.firstOrNull { existing ->
+                                if (existing.id == editingId) return@firstOrNull false
+                                val existingDigits = existing.phone.filter(Char::isDigit)
+                                if (existingDigits.isEmpty()) return@firstOrNull false
+                                existingDigits == phoneDigits ||
+                                    (existingDigits.length >= 10 && phoneDigits.length >= 10 &&
+                                        existingDigits.takeLast(10) == phoneDigits.takeLast(10))
+                            }
+                        } else null
+                        val duplicateBedTenant = roomItem?.activeTenants?.firstOrNull { existing ->
+                            existing.id != editingId &&
+                                existing.bedLabel.trim().equals(effectiveBedLabel, ignoreCase = true)
+                        }
                         when {
                             name.isEmpty() -> errorMessage = "Enter tenant's full name."
-                            phoneTrimmed.isEmpty() -> errorMessage = "Enter a contact phone number."
+                            phoneDigits.length < 7 -> errorMessage = "Enter a valid contact phone number."
+                            duplicatePhoneTenant != null -> {
+                                errorMessage = "Phone already linked to active resident ${duplicatePhoneTenant.fullName}."
+                            }
                             room == null -> errorMessage = "Select an available room."
+                            duplicateBedTenant != null -> {
+                                errorMessage = "$effectiveBedLabel in Room ${room.roomNumber} is occupied by ${duplicateBedTenant.fullName}."
+                            }
                             rent <= 0 -> errorMessage = "Enter a valid monthly rent."
                             else -> onSave(
                                 TenantEntity(
                                     id = initialTenant?.id ?: 0L,
                                     roomId = room.id,
-                                    bedLabel = bedLabel.trim().ifEmpty { "Bed A" },
+                                    bedLabel = effectiveBedLabel,
                                     fullName = name,
                                     phone = phoneTrimmed,
                                     emergencyContact = emergencyContact.trim(),
@@ -830,262 +870,6 @@ fun IssueFormDialog(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PropertySettingsDialog(
-    profile: PgProfileEntity,
-    onDismiss: () -> Unit,
-    onSave: (PgProfileEntity) -> Unit,
-    onExportBackup: () -> Unit = {},
-    onRestoreBackup: () -> Unit = {}
-) {
-    var propertyName by remember { mutableStateOf(profile.propertyName) }
-    var address by remember { mutableStateOf(profile.address) }
-    var managerName by remember { mutableStateOf(profile.managerName) }
-    var managerPhone by remember { mutableStateOf(profile.managerPhone) }
-    var rentDueDayText by remember { mutableStateOf(profile.rentDueDay.toString()) }
-    var ownerPinText by remember { mutableStateOf(profile.ownerPin) }
-    var upiIdText by remember { mutableStateOf(profile.upiId) }
-    var lateFeeEnabled by remember { mutableStateOf(profile.lateFeeEnabled) }
-    var lateFeeGraceText by remember { mutableStateOf(profile.lateFeeGraceDays.toString()) }
-    var lateFeeType by remember { mutableStateOf(profile.lateFeeRuleType) }
-    var lateFeeAmountText by remember { mutableStateOf(profile.lateFeeAmount.toString()) }
-    var pinError by remember { mutableStateOf<String?>(null) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = stringResource(R.string.dialog_property_settings),
-                style = MaterialTheme.typography.titleLarge
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                OutlinedTextField(
-                    value = propertyName,
-                    onValueChange = { propertyName = it },
-                    label = { Text(stringResource(R.string.label_pg_name)) },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("pg_name_input")
-                )
-                OutlinedTextField(
-                    value = address,
-                    onValueChange = { address = it },
-                    label = { Text(stringResource(R.string.label_pg_address)) },
-                    maxLines = 2,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = managerName,
-                    onValueChange = { managerName = it },
-                    label = { Text(stringResource(R.string.label_manager_name)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = managerPhone,
-                    onValueChange = { managerPhone = it },
-                    label = { Text(stringResource(R.string.label_manager_phone)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = rentDueDayText,
-                    onValueChange = { rentDueDayText = it.filter { ch -> ch.isDigit() } },
-                    label = { Text(stringResource(R.string.label_rent_due_day)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = upiIdText,
-                    onValueChange = { upiIdText = it },
-                    label = { Text(stringResource(R.string.label_owner_upi_id)) },
-                    placeholder = { Text("e.g. mypg@okaxis") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("settings_upi_id_input")
-                )
-                OutlinedTextField(
-                    value = ownerPinText,
-                    onValueChange = {
-                        ownerPinText = it.filter { ch -> ch.isDigit() }.take(4)
-                        pinError = null
-                    },
-                    label = { Text(stringResource(R.string.label_owner_pin)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("settings_owner_pin_input")
-                )
-                if (pinError != null) {
-                    Text(
-                        text = pinError!!,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                // Late Fee Rules Section
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Late Fee Rules",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                        )
-                        Text(
-                            text = "Auto-calculate overdue penalties",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = lateFeeEnabled,
-                        onCheckedChange = { lateFeeEnabled = it },
-                        modifier = Modifier.testTag("settings_late_fee_switch")
-                    )
-                }
-
-                if (lateFeeEnabled) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        LateFeeType.entries.forEach { type ->
-                            FilterChip(
-                                selected = lateFeeType == type,
-                                onClick = { lateFeeType = type },
-                                label = { Text(type.label) },
-                                modifier = Modifier.testTag("late_fee_type_${type.name.lowercase()}")
-                            )
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedTextField(
-                            value = lateFeeGraceText,
-                            onValueChange = { lateFeeGraceText = it.filter { ch -> ch.isDigit() }.take(2) },
-                            label = { Text("Grace Days") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("settings_grace_days_input")
-                        )
-                        OutlinedTextField(
-                            value = lateFeeAmountText,
-                            onValueChange = { lateFeeAmountText = it.filter { ch -> ch.isDigit() } },
-                            label = {
-                                Text(
-                                    if (lateFeeType == LateFeeType.PER_DAY) "₹ per Day"
-                                    else "Flat ₹ Fee"
-                                )
-                            },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("settings_late_fee_amount_input")
-                        )
-                    }
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                // Offline Backup & Restore Section
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Offline Backup & Restore",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                    )
-                    Text(
-                        text = "Save your rooms, tenants, rent bills, and notices to a JSON file or restore anytime — no cloud needed.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilledTonalButton(
-                            onClick = onExportBackup,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("settings_export_backup_button")
-                        ) {
-                            Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text("Backup", style = MaterialTheme.typography.labelMedium)
-                        }
-                        OutlinedButton(
-                            onClick = onRestoreBackup,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("settings_restore_backup_button")
-                        ) {
-                            Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text("Restore", style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    if (ownerPinText.length != 4) {
-                        pinError = "Owner PIN must be exactly 4 digits."
-                        return@Button
-                    }
-                    val dueDay = (rentDueDayText.toIntOrNull() ?: 5).coerceIn(1, 28)
-                    val graceDays = (lateFeeGraceText.toIntOrNull() ?: 3).coerceIn(0, 20)
-                    val feeAmount = (lateFeeAmountText.toIntOrNull() ?: 0).coerceAtLeast(0)
-                    onSave(
-                        profile.copy(
-                            propertyName = propertyName.trim().ifEmpty { "My PG Residence" },
-                            address = address.trim(),
-                            managerName = managerName.trim(),
-                            managerPhone = managerPhone.trim(),
-                            currencySymbol = "₹",
-                            rentDueDay = dueDay,
-                            ownerPin = ownerPinText,
-                            upiId = upiIdText.trim(),
-                            lateFeeEnabled = lateFeeEnabled,
-                            lateFeeGraceDays = graceDays,
-                            lateFeeType = lateFeeType.name,
-                            lateFeeAmount = feeAmount
-                        )
-                    )
-                },
-                modifier = Modifier.testTag("save_property_button")
-            ) {
-                Text(stringResource(R.string.action_save))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.action_cancel))
-            }
-        }
-    )
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
 fun CustomerPayRentDialog(
     propertyName: String,
     upiId: String,
@@ -1102,7 +886,9 @@ fun CustomerPayRentDialog(
     onConfirmPayment: (mode: PaymentMode, referenceNote: String) -> Unit
 ) {
     val context = LocalContext.current
-    val clipboardManager = LocalClipboardManager.current
+    val clipboardManager = remember(context) {
+        context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    }
     var selectedMode by remember { mutableStateOf(PaymentMode.UPI) }
     var referenceNote by remember { mutableStateOf("") }
     var refError by remember { mutableStateOf<String?>(null) }
@@ -1147,8 +933,9 @@ fun CustomerPayRentDialog(
             ) {
                 // Locked Owner-Set Rent Summary Card
                 Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
                     shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -1244,6 +1031,7 @@ fun CustomerPayRentDialog(
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("customer_upi_qr_card")
@@ -1264,7 +1052,8 @@ fun CustomerPayRentDialog(
                                     Surface(
                                         color = Color.White,
                                         shape = RoundedCornerShape(14.dp),
-                                        shadowElevation = 1.dp
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        tonalElevation = 0.dp
                                     ) {
                                         Image(
                                             bitmap = qrBitmap.asImageBitmap(),
@@ -1296,7 +1085,7 @@ fun CustomerPayRentDialog(
                                     }
                                     IconButton(
                                         onClick = {
-                                            clipboardManager.setText(AnnotatedString(upiId))
+                                            clipboardManager?.setPrimaryClip(ClipData.newPlainText("UPI ID", upiId))
                                             Toast.makeText(context, "UPI ID copied", Toast.LENGTH_SHORT).show()
                                         },
                                         modifier = Modifier.testTag("copy_upi_id_button")
@@ -1339,10 +1128,11 @@ fun CustomerPayRentDialog(
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "PG Owner hasn't added a UPI ID yet. Ask them to add one in Property Settings to generate your scannable QR code.",
+                                text = "PG Owner hasn't added a UPI ID yet. Ask them to add one in Profile & Settings to generate your scannable QR code.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(12.dp)

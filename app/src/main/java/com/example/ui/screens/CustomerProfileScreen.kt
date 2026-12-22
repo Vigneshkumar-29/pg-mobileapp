@@ -1,8 +1,7 @@
 package com.example.ui.screens
 
-import android.content.Intent
 import android.graphics.Bitmap
-import android.net.Uri
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -59,11 +58,20 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.ThemeMode
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.NestPgCard
 import com.example.ui.components.StatusPill
 import com.example.ui.components.ThemeModeSelector
 import com.example.ui.theme.DmMonoFontFamily
+import com.example.ui.theme.EditorialHoney
+import com.example.ui.theme.EditorialHoneyBorder
+import com.example.ui.theme.EditorialHoneySoft
+import com.example.ui.theme.EditorialHoneyTrayBorderDark
+import com.example.ui.theme.EditorialHoneyTrayDark
+import com.example.ui.theme.EditorialInk
+import com.example.ui.theme.LocalNestPgDarkTheme
 import com.example.ui.util.BillingMonthUtil
 import com.example.ui.util.ShareQrPosterUtil
+import com.example.ui.util.ShareReceiptUtil
 import com.example.ui.util.UpiQrUtil
 import com.example.ui.viewmodel.PgUiState
 
@@ -149,11 +157,11 @@ fun CustomerProfileScreen(
 
         // 1. Resident Digital ID & QR Pass Card
         item {
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                shape = RoundedCornerShape(24.dp),
-                tonalElevation = 1.dp,
-                modifier = Modifier.fillMaxWidth()
+            val isDark = LocalNestPgDarkTheme.current
+            NestPgCard(
+                containerColor = if (isDark) EditorialHoneyTrayDark else EditorialHoneySoft,
+                borderColor = if (isDark) EditorialHoneyTrayBorderDark else EditorialHoneyBorder,
+                cornerRadius = 24.dp
             ) {
                 Column(
                     modifier = Modifier
@@ -171,13 +179,13 @@ fun CustomerProfileScreen(
                             modifier = Modifier
                                 .size(54.dp)
                                 .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary),
+                                .background(if (isDark) EditorialHoney else EditorialInk),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = initials,
                                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onPrimary
+                                color = if (isDark) EditorialInk else EditorialHoney
                             )
                         }
 
@@ -185,7 +193,7 @@ fun CustomerProfileScreen(
                             Text(
                                 text = tenant.fullName,
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -193,7 +201,7 @@ fun CustomerProfileScreen(
                                 text = "Room $roomNumber · ${tenant.bedLabel}",
                                 fontFamily = DmMonoFontFamily,
                                 style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.primary
+                                color = if (isDark) EditorialHoney else EditorialInk
                             )
                             Text(
                                 text = profile.propertyName.ifBlank { stringResource(R.string.default_pg_name) },
@@ -206,8 +214,8 @@ fun CustomerProfileScreen(
 
                         StatusPill(
                             text = "Active",
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
+                            containerColor = if (isDark) EditorialHoney else EditorialInk,
+                            contentColor = if (isDark) EditorialInk else EditorialHoney
                         )
                     }
 
@@ -215,6 +223,7 @@ fun CustomerProfileScreen(
                         Surface(
                             color = Color.White,
                             shape = RoundedCornerShape(18.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             tonalElevation = 0.dp
                         ) {
                             Column(
@@ -233,7 +242,7 @@ fun CustomerProfileScreen(
                                     text = "RESIDENT CHECK-IN PASS",
                                     fontFamily = DmMonoFontFamily,
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = Color(0xFF0F5C58)
+                                    color = EditorialInk
                                 )
                             }
                         }
@@ -280,12 +289,7 @@ fun CustomerProfileScreen(
 
         // 2. Locked Tenancy & KYC Summary Card
         item {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(22.dp),
-                tonalElevation = 1.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            NestPgCard(cornerRadius = 20.dp) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -374,12 +378,7 @@ fun CustomerProfileScreen(
 
         // 3. Editable Personal Details Card
         item {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(22.dp),
-                tonalElevation = 1.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            NestPgCard(cornerRadius = 20.dp) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -448,12 +447,7 @@ fun CustomerProfileScreen(
 
         // 4. PG Management Contact Card
         item {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(22.dp),
-                tonalElevation = 1.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            NestPgCard(cornerRadius = 20.dp) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -502,13 +496,7 @@ fun CustomerProfileScreen(
 
                     if (profile.managerPhone.isNotBlank()) {
                         FilledTonalButton(
-                            onClick = {
-                                val dialIntent = Intent(
-                                    Intent.ACTION_DIAL,
-                                    Uri.parse("tel:${profile.managerPhone.trim()}")
-                                )
-                                context.startActivity(dialIntent)
-                            },
+                            onClick = { ShareReceiptUtil.dialPhoneSafely(context, profile.managerPhone) },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("customer_profile_call_manager_button")
@@ -535,7 +523,7 @@ fun CustomerProfileScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 20.dp),
+                    .padding(bottom = 104.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -569,6 +557,7 @@ private fun LockedMetricTile(
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
         shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier
     ) {
         Column(

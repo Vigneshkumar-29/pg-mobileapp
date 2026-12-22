@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -71,6 +72,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.ui.theme.DmMonoFontFamily
+import com.example.ui.theme.EditorialHoney
+import com.example.ui.theme.EditorialInk
+import com.example.ui.theme.HeroChipOwnerBg
+import com.example.ui.theme.HeroScrimBottom
+import com.example.ui.theme.HeroScrimTop
+import com.example.ui.theme.HeroSubtitleLight
+import com.example.ui.theme.LocalNestPgDarkTheme
 
 private enum class LoginTab { OWNER, CUSTOMER }
 
@@ -111,7 +119,7 @@ fun LoginScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(188.dp)
-                    .clip(RoundedCornerShape(26.dp))
+                    .clip(RoundedCornerShape(24.dp))
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.img_pg_hero_1797341423109),
@@ -124,10 +132,7 @@ fun LoginScreen(
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                colors = listOf(
-                                    Color(0x550B2E2C),
-                                    Color(0xDD082220)
-                                )
+                                colors = listOf(HeroScrimTop, HeroScrimBottom)
                             )
                         )
                 )
@@ -138,8 +143,8 @@ fun LoginScreen(
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
                     Surface(
-                        color = Color(0xCC0F5C58),
-                        contentColor = Color.White,
+                        color = HeroChipOwnerBg,
+                        contentColor = EditorialInk,
                         shape = RoundedCornerShape(999.dp)
                     ) {
                         Text(
@@ -159,7 +164,7 @@ fun LoginScreen(
                         Text(
                             text = stringResource(R.string.login_subtitle),
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Color(0xFFE3F0EE)
+                            color = HeroSubtitleLight
                         )
                     }
                 }
@@ -167,8 +172,9 @@ fun LoginScreen(
 
             // Segmented Role Switcher
             Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -212,9 +218,10 @@ fun LoginScreen(
                     LoginTab.OWNER -> {
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                            shape = RoundedCornerShape(24.dp),
-                            tonalElevation = 1.dp,
-                            shadowElevation = 2.dp,
+                            shape = RoundedCornerShape(20.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            tonalElevation = 0.dp,
+                            shadowElevation = 0.dp,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -261,7 +268,7 @@ fun LoginScreen(
                                     keyboardActions = KeyboardActions(
                                         onDone = { onLoginOwner(ownerPin) }
                                     ),
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("owner_pin_input")
@@ -280,7 +287,7 @@ fun LoginScreen(
                                 Button(
                                     onClick = { onLoginOwner(ownerPin) },
                                     enabled = ownerPin.length == 4,
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(52.dp)
@@ -296,8 +303,8 @@ fun LoginScreen(
                                     title = "Owner Capabilities",
                                     items = listOf(
                                         "Manage rooms, floors, beds & tenant check-ins",
-                                        "Generate monthly rent dues & record UPI/Cash payments",
-                                        "Resolve resident complaints, post notices & edit meal menus"
+                                        "Generate monthly rent, late fees, UPI QR & UTR checks",
+                                        "Track move-out settlements & maintenance issues"
                                     )
                                 )
                             }
@@ -307,9 +314,10 @@ fun LoginScreen(
                     LoginTab.CUSTOMER -> {
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                            shape = RoundedCornerShape(24.dp),
-                            tonalElevation = 1.dp,
-                            shadowElevation = 2.dp,
+                            shape = RoundedCornerShape(20.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            tonalElevation = 0.dp,
+                            shadowElevation = 0.dp,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -348,7 +356,7 @@ fun LoginScreen(
                                     keyboardActions = KeyboardActions(
                                         onDone = { onLoginCustomer(customerPhone) }
                                     ),
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("customer_phone_input")
@@ -372,10 +380,10 @@ fun LoginScreen(
                                     onClick = { onLoginCustomer(customerPhone) },
                                     enabled = customerPhone.any { it.isDigit() },
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.secondary,
-                                        contentColor = MaterialTheme.colorScheme.onSecondary
+                                        containerColor = EditorialHoney,
+                                        contentColor = EditorialInk
                                     ),
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(52.dp)
@@ -383,13 +391,13 @@ fun LoginScreen(
                                 ) {
                                     Text(
                                         text = stringResource(R.string.btn_sign_in_customer),
-                                        style = MaterialTheme.typography.labelLarge
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                                     )
                                 }
 
                                 FilledTonalButton(
                                     onClick = onLoginDemoCustomer,
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(48.dp)
@@ -410,9 +418,9 @@ fun LoginScreen(
                                 RoleUseCasesCard(
                                     title = "Customer Capabilities",
                                     items = listOf(
-                                        "View your assigned room, bed, rent status & receipts",
-                                        "Raise maintenance complaints & track fix status live",
-                                        "Browse PG notices, house rules & daily meal menu"
+                                        "View your room, bed, rent bills & verified receipts",
+                                        "Pay via owner UPI QR & submit your UTR reference",
+                                        "Raise complaints, file move-out notice & share QR pass"
                                     )
                                 )
                             }
@@ -435,9 +443,18 @@ private fun RoleTabButton(
     testTag: String,
     modifier: Modifier = Modifier
 ) {
+    val isDark = LocalNestPgDarkTheme.current
     Surface(
-        color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+        color = when {
+            selected && isDark -> EditorialHoney
+            selected -> EditorialInk
+            else -> Color.Transparent
+        },
+        contentColor = when {
+            selected && isDark -> EditorialInk
+            selected -> Color.White
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+        },
         shape = RoundedCornerShape(14.dp),
         modifier = modifier
             .height(48.dp)
@@ -487,7 +504,8 @@ private fun RoleUseCasesCard(
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
