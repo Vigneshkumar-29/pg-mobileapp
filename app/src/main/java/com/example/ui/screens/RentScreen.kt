@@ -675,6 +675,13 @@ private fun RentInvoiceCard(
                         Text("Waive Fee", style = MaterialTheme.typography.labelMedium)
                     }
                 }
+            } else if (record.lateFeeWaived && item.rentStatus != RentStatus.PAID) {
+                Text(
+                    text = "Late fee waived",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("rent_late_fee_waived_${record.id}")
+                )
             }
 
             if (record.note.isNotBlank()) {

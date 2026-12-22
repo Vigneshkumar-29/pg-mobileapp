@@ -81,6 +81,7 @@ import com.example.ui.components.TenantFormDialog
 import com.example.ui.screens.IssuesScreen
 import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.OverviewScreen
+import com.example.ui.screens.OwnerPinSetupScreen
 import com.example.ui.screens.OwnerProfileSettingsScreen
 import com.example.ui.screens.RentScreen
 import com.example.ui.screens.RoomsScreen
@@ -126,12 +127,32 @@ fun NestPgApp(viewModel: PgViewModel) {
         return
     }
 
-    when (uiState.session.userRole) {
-        UserRole.NONE -> {
+    when {
+        uiState.isDemoSession -> {
+            CustomerPortalShell(
+                uiState = uiState,
+                viewModel = viewModel,
+                snackbarHostState = snackbarHostState
+            )
+        }
+
+        uiState.needsOwnerPinSetup -> {
+            OwnerPinSetupScreen(
+                propertyName = uiState.profile.propertyName,
+                authError = uiState.authError,
+                showDemoCustomer = uiState.isDemoCustomerAvailable,
+                onClearError = { viewModel.clearAuthError() },
+                onSetupPin = { viewModel.setupInitialOwnerPin(it) },
+                onLoginDemoCustomer = { viewModel.loginDemoCustomer() }
+            )
+        }
+
+        uiState.session.userRole == UserRole.NONE -> {
             LoginScreen(
                 propertyName = uiState.profile.propertyName,
                 activeTenantCount = uiState.summary.activeTenants,
                 authError = uiState.authError,
+                showDemoCustomer = uiState.isDemoCustomerAvailable,
                 onClearError = { viewModel.clearAuthError() },
                 onLoginOwner = { viewModel.loginOwner(it) },
                 onLoginCustomer = { viewModel.loginCustomer(it) },
@@ -139,7 +160,7 @@ fun NestPgApp(viewModel: PgViewModel) {
             )
         }
 
-        UserRole.OWNER -> {
+        uiState.session.userRole == UserRole.OWNER -> {
             OwnerPortalShell(
                 uiState = uiState,
                 viewModel = viewModel,
@@ -147,7 +168,7 @@ fun NestPgApp(viewModel: PgViewModel) {
             )
         }
 
-        UserRole.CUSTOMER -> {
+        else -> {
             CustomerPortalShell(
                 uiState = uiState,
                 viewModel = viewModel,
@@ -228,7 +249,10 @@ private fun OwnerPortalShell(
                     }
                 }
                 rawResult.onSuccess { rawJson ->
-                    PgBackupManager.parse(rawJson)
+                    val parsed = withContext(Dispatchers.Default) {
+                        PgBackupManager.parse(rawJson)
+                    }
+                    parsed
                         .onSuccess { bundle ->
                             showPropertySettings = false
                             pendingRestoreBundle = bundle

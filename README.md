@@ -49,7 +49,7 @@
 ## Key Highlights
 
 - **Offline-first by design:** All property, room, resident, billing, move-out notice, and maintenance records live locally in SQLite via Room (`nestpg_database.db`).
-- **Dual-role portals:** Single APK serving both **PG Owners** (4-digit PIN login) and **Residents** (registered phone number lookup using last-10-digit matching or one-tap Demo Customer).
+- **Dual-role portals:** Single APK serving both **PG Owners** (4-digit PIN set on first launch, stored as a salted PBKDF2-HMAC-SHA256 hash) and **Residents** (registered phone number lookup using last-10-digit matching, plus a debug-only isolated **Try Demo Customer** sandbox).
 - **Verified payment trust loop:** Residents submit UPI/Bank/Cash payment proof (with UTR/reference), moving invoices to `VERIFYING` so Owners confirm receipt before marking `PAID`.
 - **Offline QR code generation:** Uses ZXing Core (`3.5.3`) to generate scannable UPI payment QR posters and resident QR passes entirely on device.
 - **Adaptive layouts:** Switches seamlessly between a floating dark-ink pill bottom bar (`< 600.dp`) and a Material 3 `NavigationRail` (`>= 600.dp`) with centered content capped at `840.dp`.
@@ -61,7 +61,7 @@
 
 | Area | Owner Portal | Resident (Customer) Portal |
 | :--- | :--- | :--- |
-| **Authentication** | 4-digit PIN (`1234` default; changeable in Settings) | Registered phone number lookup or **Try Demo Customer** |
+| **Authentication** | Mandatory first-launch 4-digit PIN setup (no default PIN; stored as salted hash) | Registered phone number lookup; debug-only **Try Demo Customer** in isolated in-memory DB |
 | **Dashboard / Home** | Split KPIs, collection trend sparkline, overdue/verification alerts, vacancy notices, quick actions | Room/bed summary, current rent status, deposit held, move-out notice status |
 | **Rooms & Beds** | Create/edit/delete rooms, floor & vacant-only filters, duplicate checks, occupancy sheets, quick check-in | Read-only view of assigned room, floor, bed label, and amenities |
 | **Residents** | Check in, edit, reassign room/bed (syncs unpaid bills & active notices), search, active/vacated toggle, vacate or delete with confirmations | View own profile, edit safe personal fields (emergency contact & notes only) |
@@ -156,10 +156,11 @@ Database file: **`nestpg_database.db`** · Class: `PgDatabase` · Version: **`7`
 | Table Name | Kotlin Class | Primary Key | Key Columns & Defaults |
 | :--- | :--- | :--- | :--- |
 | `user_session` | `UserSessionEntity` | `id: Int = 1` | `role` (`NONE`/`OWNER`/`CUSTOMER`, default `NONE`), `loggedInTenantId: Long? = null` |
-| `pg_profile` | `PgProfileEntity` | `id: Int = 1` | `propertyName` (`"My PG Residence"`), `address`, `managerName`, `managerPhone`, `currencySymbol` (locked to `"₹"`), `rentDueDay` (`5`), `ownerPin` (`"1234"`), `upiId`, `lateFeeEnabled` (`false`), `lateFeeGraceDays` (`3`), `lateFeeType` (`FLAT`/`PER_DAY`), `lateFeeAmount` (`100`), `themeMode` (`SYSTEM`/`LIGHT`/`DARK`) |
+| `pg_profile` | `PgProfileEntity` | `id: Int = 1` | `propertyName` (`"My PG Residence"`), `address`, `managerName`, `managerPhone`, `currencySymbol` (locked to `"₹"`), `rentDueDay` (`5`), `ownerPin` (empty until first-launch setup; stored as `pbkdf2_sha256$<iter>$<salt>$<hash>`), `upiId`, `lateFeeEnabled` (`false`), `lateFeeGraceDays` (`3`), `lateFeeType` (`FLAT`/`PER_DAY`), `lateFeeAmount` (`100`), `themeMode` (`SYSTEM`/`LIGHT`/`DARK`) |
 | `rooms` | `RoomEntity` | `id: Long` (auto) | `roomNumber`, `floor`, `totalBeds`, `rentPerBed`, `securityDeposit`, `hasAc` (`false`), `hasAttachedBath` (`true`), `notes`, `createdAt` |
 | `tenants` | `TenantEntity` | `id: Long` (auto) | `roomId`, `bedLabel`, `fullName`, `phone`, `emergencyContact`, `idProofType` (`Aadhaar` default), `idProofNumber`, `monthlyRent`, `securityDeposit`, `checkInDateMillis`, `checkOutDateMillis?`, `isActive` (`true`), `notes` |
-| `rent_records` | `RentRecordEntity` | `id: Long` (auto) | `tenantId`, `roomId`, `billingMonth` (`"YYYY-MM"`), `baseRent`, `electricityCharge`, `extraAdjustment` (+/-), `lateFeeApplied`, `amountDue`, `amountPaid`, `status` (`PENDING`/`PARTIAL`/`VERIFYING`/`PAID`), `paymentMode`, `paidDateMillis?`, `note`, `submittedAmount`, `submittedMode`, `submittedRef`, `submittedAtMillis?` |
+| `rent_records` | `RentRecordEntity` | `id: Long` (auto) | `tenantId`, `roomId`, `billingMonth` (`"YYYY-MM"`), `baseRent`, `electricityCharge`, `extraAdjustment` (+/-), `lateFeeApplied`, `amountDue`, `amountPaid` (calculated from `payments`), `status` (`PENDING`/`PARTIAL`/`VERIFYING`/`PAID`), `paymentMode`, `paidDateMillis?`, `note`, `submittedAmount`, `submittedMode`, `submittedRef`, `submittedAtMillis?` |
+| `payments` | `PaymentEntity` | `id: Long` (auto) | `rentRecordId` (indexed), `tenantId` (indexed), `amount`, `paymentMode` (incl. `"Deposit Deduction"` on move-out), `paidAtMillis`, `referenceNote` |
 | `move_out_notices` | `MoveOutNoticeEntity` | `id: Long` (auto) | `tenantId`, `roomId`, `tenantName`, `roomNumberLabel`, `noticeDateMillis`, `plannedVacateDateMillis`, `reason`, `status` (`REQUESTED`/`APPROVED`/`SETTLED`/`CANCELLED`), `depositHeld`, `pendingRentDeducted`, `otherDeductions`, `deductionNote`, `netRefundAmount`, `settledAtMillis?` |
 | `maintenance_issues` | `MaintenanceIssueEntity` | `id: Long` (auto) | `roomId?`, `roomNumberLabel` (`"Common Area"`), `title`, `category` (`Plumbing` default), `priority` (`URGENT`/`MEDIUM`/`LOW`), `status` (`OPEN`/`IN_PROGRESS`/`RESOLVED`), `description`, `raisedByTenantId?`, `raisedByName`, `createdAtMillis`, `resolvedAtMillis?` |
 
@@ -189,8 +190,9 @@ Database file: **`nestpg_database.db`** · Class: `PgDatabase` · Version: **`7`
 
 ### Migration & Schema Notes
 
-> [!WARNING]
-> `PgDatabase` currently sets `exportSchema = false` and calls `.fallbackToDestructiveMigration(dropAllTables = true)`. Any schema version bump without adding an explicit Room `Migration` or `AutoMigration` will wipe local data on upgrade. Before production release, enable schema exports and define proper migrations (see [Future Cloud Roadmap](#future-cloud-roadmap)).
+- `PgDatabase` exports versioned schema snapshots (`exportSchema = true`) via KSP (`room.schemaLocation` → `app/schemas/com.example.data.local.PgDatabase/7.json`, `8.json`).
+- Destructive fallback is **disabled**. `PgMigrations.ALL_MIGRATIONS` registers explicit, non-destructive `Migration` definitions (`MIGRATION_1_7`..`MIGRATION_6_7` and `MIGRATION_7_8`) that add missing tables and columns and migrate existing `rent_records.amountPaid > 0` values into `payments` without dropping existing data.
+- For future schema changes (`version = 8+`), keep the newly exported JSON snapshot committed under `app/schemas/` and add an explicit `MIGRATION_7_8` (etc.) in `PgMigrations`.
 
 ---
 
@@ -327,6 +329,7 @@ NestPG/
 ├── gradle/libs.versions.toml             # Centralized version catalog
 └── app/
     ├── build.gradle.kts                  # Android SDK, signing, Room/KSP, dependencies
+    ├── schemas/                          # Exported Room JSON schema snapshots (v7)
     └── src/
         ├── main/
         │   ├── AndroidManifest.xml       # Zero dangerous perms + FileProvider config
@@ -337,11 +340,14 @@ NestPG/
         │   │   │   │   └── PgBackupManager.kt    # JSON v1 serialize / parse / validate
         │   │   │   ├── local/
         │   │   │   │   ├── PgDao.kt              # Flow queries & atomic replaceAllData
-        │   │   │   │   └── PgDatabase.kt         # Room v7 singleton (nestpg_database.db)
+        │   │   │   │   ├── PgDatabase.kt         # Room v7 singleton (exportSchema = true)
+        │   │   │   │   └── PgMigrations.kt       # Explicit non-destructive v1–v6 → v7 migrations
         │   │   │   ├── model/
         │   │   │   │   └── PgEntities.kt         # 7 entities, enums, UI read models
-        │   │   │   └── repository/
-        │   │   │       └── PgRepository.kt       # Business logic & sample data seeder
+        │   │   │   ├── repository/
+        │   │   │   │   └── PgRepository.kt       # Business logic & sample data seeder
+        │   │   │   └── security/
+        │   │   │       └── OwnerPinHasher.kt     # Salted PBKDF2-HMAC-SHA256 PIN hashing
         │   │   └── ui/
         │   │       ├── NestPgApp.kt              # Role switch + OwnerPortalShell
         │   │       ├── CustomerPortalShell.kt    # Resident 4-tab shell & dialogs
@@ -387,12 +393,12 @@ NestPG/
 
 ## Demo Credentials & Sample Data Guide
 
-Sample data can be loaded anytime from the Owner Overview empty state, reset via **Owner Profile & Settings → Reset Demo Data**, or auto-seeded on first tap of **Try Demo Customer**.
+Sample data can be loaded anytime by the Owner from the Overview empty state or reset via **Owner Profile & Settings → Reset Demo Data**. In **debug builds only** (`BuildConfig.DEBUG`), tapping **Try Demo Customer** launches a completely isolated **in-memory** Room database so demo browsing and edits never read or modify real data.
 
 ### Quick Sign-In
 
-- **Owner Portal default PIN:** `1234` *(changing the PIN in Owner Profile & Settings persists even across Reset Demo Data; theme mode is also preserved).*
-- **Demo Customer:** Tap **Try Demo Customer** on the login screen to auto-seed sample data (if empty) and sign in as the first active resident (**Arjun Nair**).
+- **Owner Portal PIN:** There is **no default PIN**. On first launch, NestPG requires the owner to create and confirm a 4-digit PIN, stored as a salted PBKDF2-HMAC-SHA256 hash (`OwnerPinHasher`). Changing the PIN in Owner Profile & Settings persists even across Reset Demo Data; theme mode is also preserved.
+- **Demo Customer (debug builds only):** Hidden in release builds. In debug builds, tapping **Try Demo Customer** seeds an ephemeral in-memory sandbox database and signs in as **Arjun Nair** with a `DEMO SANDBOX` banner. Real data in `nestpg_database.db` is never read or changed.
 - **Specific Resident Sign-In:** Enter any seeded resident's phone number below (matching compares digits and accepts full international format or the last 10 digits).
 
 ### Seeded Property & Rooms
@@ -489,7 +495,7 @@ Export and restore are handled via Android's Storage Access Framework (`CreateDo
 ```json
 {
   "app": "NestPG",
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "exportedAtMillis": 1797960000000,
   "profile": {
     "propertyName": "Veranda Living PG",
@@ -498,7 +504,7 @@ Export and restore are handled via Android's Storage Access Framework (`CreateDo
     "managerPhone": "+91 98450 22190",
     "currencySymbol": "₹",
     "rentDueDay": 5,
-    "ownerPin": "1234",
+    "ownerPin": "pbkdf2_sha256$100000$<saltHex>$<hashHex>",
     "upiId": "verandaliving@okaxis",
     "lateFeeEnabled": true,
     "lateFeeGraceDays": 3,
@@ -600,11 +606,11 @@ Export and restore are handled via Android's Storage Access Framework (`CreateDo
 
 ### Restore Behavior & Security Notes
 
-- **Validation:** `PgBackupManager.parse()` verifies `app == "NestPG"` and `1 <= schemaVersion <= 1`, clamps numeric fields (`rentDueDay` to `1..28`, `lateFeeGraceDays` to `0..30`, `totalBeds >= 1`, amounts `>= 0`), and normalizes `currencySymbol` to `"₹"`.
+- **Validation:** `PgBackupManager.parse()` verifies `app == "NestPG"` and `1 <= schemaVersion <= 2` (legacy v1 backups without a `payments` array synthesize rows from `rentRecords` where `amountPaid > 0`), clamps numeric fields (`rentDueDay` to `1..28`, `lateFeeGraceDays` to `0..30`, `totalBeds >= 1`, amounts `>= 0`), and normalizes `currencySymbol` to `"₹"`.
 - **Atomic replacement:** Confirming restore executes `dao.replaceAllData(...)` inside a single Room `@Transaction`, replacing all rooms, tenants, rent records, move-out notices, issues, and the PG profile together.
 
 > [!NOTE]
-> **Security consideration:** `ownerPin` is currently stored in **plaintext** both in Room (`pg_profile`) and inside exported backup JSON files. Store exported backups securely, and avoid reusing sensitive personal PINs until hashed PIN storage / encrypted backups are implemented.
+> **PIN & backup protection:** `ownerPin` is stored as a salted PBKDF2-HMAC-SHA256 hash (never plaintext) in both Room (`pg_profile`) and exported backup JSON files. Legacy 4-digit plaintext PINs found in older backups or databases are automatically hashed on import/login. For stronger protection against offline brute-forcing of a 4-digit PIN, consider passphrase-based AES-GCM backup encryption in future releases.
 
 ---
 
@@ -614,8 +620,8 @@ NestPG ships with optional Firebase, Credential Manager, and networking librarie
 
 1. **Authentication & Access Control:** Enable Firebase Auth + Jetpack Credential Manager (`firebase-auth`, `androidx-credentials`, `credentials-play-services-auth`, `googleid`) for Google Sign-In and multi-property ownership.
 2. **Cloud Sync & Per-Property Security Rules:** Sync `PgRepository` against Cloud Firestore (`firebase-firestore`) with strict Owner/Resident document rules so residents can sign in from their own phones rather than sharing one local database.
-3. **Database Durability:** Enable `exportSchema = true` in `PgDatabase`, commit versioned JSON schemas, and replace `fallbackToDestructiveMigration(dropAllTables = true)` with explicit Room migrations.
-4. **Hardened Credentials & Backups:** Hash `ownerPin` using Android Keystore/Argon2 or PBKDF2 and optionally encrypt exported backup files (e.g., passphrase-based AES-GCM) before sharing.
+3. **Schema Evolution Discipline:** For every future Room version bump (`v8+`), commit the exported JSON snapshot under `app/schemas/` and add a matching explicit `Migration` + Robolectric migration test.
+4. **Encrypted Backups:** Add optional passphrase-based AES-GCM encryption for exported JSON backups and consider longer passcodes or biometric unlock on supported devices.
 5. **Attachments & Notifications:** Support payment screenshot/receipt attachments and complaint photos (using zero-permission Android Photo Picker) plus automated due-date and payment-verification reminders.
 6. **Optional Release Hardening:** Configure ProGuard/R8 shrinking (`isMinifyEnabled = true`) once cloud SDK rules are in place, and expand Robolectric/unit test coverage across `BillingMonthUtil`, `PgBackupManager`, and `PgRepository`.
 

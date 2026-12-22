@@ -11,6 +11,7 @@ import com.example.data.model.IssueStatus
 import com.example.data.model.MaintenanceIssueEntity
 import com.example.data.model.MoveOutNoticeEntity
 import com.example.data.model.MoveOutStatus
+import com.example.data.model.PaymentEntity
 import com.example.data.model.PaymentMode
 import com.example.data.model.PgProfileEntity
 import com.example.data.model.RentRecordEntity
@@ -24,6 +25,8 @@ import com.example.data.model.UserRole
 import com.example.data.model.UserSessionEntity
 import com.example.data.repository.PgRepository
 import com.example.ui.util.BillingMonthUtil
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -31,8 +34,19 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Wraps an ephemeral in-memory demo repository and cleanup hook so debug demo sessions
+ * never read or mutate the real `nestpg_database.db`.
+ */
+data class DemoSessionHandle(
+    val repository: PgRepository,
+    val close: () -> Unit
+)
 
 enum class RentFilter(val label: String) {
     ALL("All"),
@@ -66,6 +80,7 @@ data class PgUiState(
     val tenantSearchQuery: String = "",
     val showVacatedTenants: Boolean = false,
     val allRentRecords: List<RentRecordEntity> = emptyList(),
+    val payments: List<PaymentEntity> = emptyList(),
     val monthRentRecords: List<RentRecordWithDetails> = emptyList(),
     val filteredRentRecords: List<RentRecordWithDetails> = emptyList(),
     val overdueRentRecords: List<RentRecordWithDetails> = emptyList(),
@@ -78,6 +93,9 @@ data class PgUiState(
     val activeMoveOutNotices: List<MoveOutNoticeEntity> = emptyList(),
     val summary: DashboardSummary = DashboardSummary(),
     val customerPortal: CustomerPortalState = CustomerPortalState(),
+    val needsOwnerPinSetup: Boolean = false,
+    val isDemoSession: Boolean = false,
+    val isDemoCustomerAvailable: Boolean = false,
     val isLoaded: Boolean = false
 )
 
@@ -94,10 +112,22 @@ private data class FilterState(
 private data class SessionAndMoveOutData(
     val session: UserSessionEntity,
     val moveOutNotices: List<MoveOutNoticeEntity>,
-    val authError: String?
+    val authError: String?,
+    val isDemoSession: Boolean
 )
 
-class PgViewModel(private val repository: PgRepository) : ViewModel() {
+@OptIn(ExperimentalCoroutinesApi::class)
+class PgViewModel(
+    private val realRepository: PgRepository,
+    private val demoSessionFactory: (() -> DemoSessionHandle)? = null
+) : ViewModel() {
+
+    private val _activeRepository = MutableStateFlow(realRepository)
+    private val _isDemoSession = MutableStateFlow(false)
+    private var activeDemoHandle: DemoSessionHandle? = null
+
+    private val repository: PgRepository
+        get() = _activeRepository.value
 
     private val _selectedBillingMonth = MutableStateFlow(BillingMonthUtil.currentMonthKey())
     private val _selectedFloor = MutableStateFlow<Int?>(null)
@@ -133,22 +163,29 @@ class PgViewModel(private val repository: PgRepository) : ViewModel() {
         base.copy(issueFilter = issueFilter)
     }
 
-    private val dataFlow = combine(
-        repository.profile,
-        repository.rooms,
-        repository.tenants,
-        repository.rentRecords,
-        repository.issues
-    ) { profile, rooms, tenants, rentRecords, issues ->
-        RawPgData(profile, rooms, tenants, rentRecords, issues)
+    private val dataFlow = _activeRepository.flatMapLatest { repo ->
+        combine(
+            repo.profile,
+            repo.rooms,
+            repo.tenants,
+            repo.rentRecords,
+            repo.issues
+        ) { profile, rooms, tenants, rentRecords, issues ->
+            RawPgData(profile, rooms, tenants, rentRecords, issues, emptyList())
+        }.combine(repo.payments) { base, payments ->
+            base.copy(payments = payments)
+        }
     }
 
-    private val sessionAndMoveOutFlow = combine(
-        repository.session,
-        repository.moveOutNotices,
-        _authError
-    ) { session, moveOutNotices, authError ->
-        SessionAndMoveOutData(session, moveOutNotices, authError)
+    private val sessionAndMoveOutFlow = _activeRepository.flatMapLatest { repo ->
+        combine(
+            repo.session,
+            repo.moveOutNotices,
+            _authError,
+            _isDemoSession
+        ) { session, moveOutNotices, authError, isDemo ->
+            SessionAndMoveOutData(session, moveOutNotices, authError, isDemo)
+        }
     }
 
     val uiState: StateFlow<PgUiState> = combine(
@@ -180,7 +217,14 @@ class PgViewModel(private val repository: PgRepository) : ViewModel() {
         }
         val activeMoveOutByTenant = activeMoveOuts.associateBy { it.tenantId }
 
-        val monthRecordsRaw = raw.rentRecords.filter { it.billingMonth == filters.billingMonth }
+        val paidByRecordId = raw.payments
+            .groupBy { it.rentRecordId }
+            .mapValues { (_, rows) -> rows.sumOf { it.amount } }
+        val derivedRentRecords = raw.rentRecords.map { rec ->
+            rec.copy(amountPaid = paidByRecordId[rec.id] ?: 0)
+        }
+
+        val monthRecordsRaw = derivedRentRecords.filter { it.billingMonth == filters.billingMonth }
         val monthRecordByTenant = monthRecordsRaw.associateBy { it.tenantId }
 
         val tenantsWithDetails = raw.tenants.map { tenant ->
@@ -208,14 +252,22 @@ class PgViewModel(private val repository: PgRepository) : ViewModel() {
         fun toRentDetails(record: RentRecordEntity): RentRecordWithDetails {
             val tenant = tenantById[record.tenantId]
             val room = roomById[record.roomId] ?: tenant?.let { roomById[it.roomId] }
-            val overdueDays = BillingMonthUtil.daysOverdue(record.billingMonth, raw.profile.rentDueDay)
-            val suggestedLateFee = BillingMonthUtil.computeSuggestedLateFee(
-                daysOverdue = overdueDays,
-                enabled = raw.profile.lateFeeEnabled,
-                graceDays = raw.profile.lateFeeGraceDays,
-                feeType = raw.profile.lateFeeRuleType,
-                feeAmount = raw.profile.lateFeeAmount
+            val overdueDays = BillingMonthUtil.daysOverdue(
+                billingMonth = record.billingMonth,
+                rentDueDay = raw.profile.rentDueDay,
+                checkInDateMillis = tenant?.checkInDateMillis
             )
+            val suggestedLateFee = if (record.lateFeeWaived) {
+                0
+            } else {
+                BillingMonthUtil.computeSuggestedLateFee(
+                    daysOverdue = overdueDays,
+                    enabled = raw.profile.lateFeeEnabled,
+                    graceDays = raw.profile.lateFeeGraceDays,
+                    feeType = raw.profile.lateFeeRuleType,
+                    feeAmount = raw.profile.lateFeeAmount
+                )
+            }
             return RentRecordWithDetails(
                 record = record,
                 tenantName = tenant?.fullName ?: "Former Tenant",
@@ -240,12 +292,12 @@ class PgViewModel(private val repository: PgRepository) : ViewModel() {
             }.thenByDescending { it.overdueDays }.thenBy { it.roomNumber }.thenBy { it.tenantName }
         )
 
-        val overdueAll = raw.rentRecords
+        val overdueAll = derivedRentRecords
             .map(::toRentDetails)
             .filter { it.isOverdue }
             .sortedWith(compareByDescending<RentRecordWithDetails> { it.overdueDays }.thenBy { it.roomNumber })
 
-        val pendingVerificationAll = raw.rentRecords
+        val pendingVerificationAll = derivedRentRecords
             .filter { RentStatus.fromName(it.status) == RentStatus.VERIFYING }
             .map(::toRentDetails)
             .sortedByDescending { it.record.submittedAtMillis ?: 0L }
@@ -302,7 +354,7 @@ class PgViewModel(private val repository: PgRepository) : ViewModel() {
             session = community.session,
             tenants = raw.tenants,
             roomById = roomById,
-            rentRecords = raw.rentRecords,
+            rentRecords = derivedRentRecords,
             issues = raw.issues,
             moveOutNotices = community.moveOutNotices,
             currentBillingMonth = BillingMonthUtil.currentMonthKey()
@@ -322,7 +374,8 @@ class PgViewModel(private val repository: PgRepository) : ViewModel() {
             filteredTenants = filteredTenants,
             tenantSearchQuery = filters.tenantSearch,
             showVacatedTenants = filters.showVacatedTenants,
-            allRentRecords = raw.rentRecords,
+            allRentRecords = derivedRentRecords,
+            payments = raw.payments,
             monthRentRecords = monthRentDetails,
             filteredRentRecords = filteredRentRecords,
             overdueRentRecords = overdueAll,
@@ -353,6 +406,9 @@ class PgViewModel(private val repository: PgRepository) : ViewModel() {
                 urgentIssuesCount = urgentIssuesCount
             ),
             customerPortal = customerPortal,
+            needsOwnerPinSetup = !community.isDemoSession && !raw.profile.hasOwnerPin,
+            isDemoSession = community.isDemoSession,
+            isDemoCustomerAvailable = demoSessionFactory != null,
             isLoaded = true
         )
     }.stateIn(
@@ -413,12 +469,31 @@ class PgViewModel(private val repository: PgRepository) : ViewModel() {
         _authError.value = null
     }
 
-    fun loginOwner(pin: String) {
+    fun setupInitialOwnerPin(pin: String, onResult: (Result<Unit>) -> Unit = {}) {
+        if (_isDemoSession.value) return
         viewModelScope.launch {
             _authError.value = null
-            val ok = repository.loginOwner(pin)
+            val result = realRepository.setupInitialOwnerPin(pin)
+            result.onSuccess {
+                _snackbarMessages.tryEmit("Owner PIN set securely")
+            }.onFailure { err ->
+                _authError.value = err.message ?: "Unable to set Owner PIN."
+            }
+            onResult(result)
+        }
+    }
+
+    fun loginOwner(pin: String) {
+        if (_isDemoSession.value) return
+        viewModelScope.launch {
+            _authError.value = null
+            if (!uiState.value.profile.hasOwnerPin) {
+                _authError.value = "Please set up your Owner PIN first."
+                return@launch
+            }
+            val ok = realRepository.loginOwner(pin)
             if (!ok) {
-                _authError.value = "Incorrect Owner PIN. Default PIN is 1234 unless changed in Property Settings."
+                _authError.value = "Incorrect Owner PIN. Please try again."
             } else {
                 _snackbarMessages.tryEmit("Signed in as PG Owner")
             }
@@ -426,9 +501,10 @@ class PgViewModel(private val repository: PgRepository) : ViewModel() {
     }
 
     fun loginCustomer(phone: String) {
+        if (_isDemoSession.value) return
         viewModelScope.launch {
             _authError.value = null
-            val result = repository.loginCustomerByPhone(phone)
+            val result = realRepository.loginCustomerByPhone(phone)
             result.onSuccess { tenant ->
                 _snackbarMessages.tryEmit("Welcome back, ${tenant.fullName.substringBefore(" ")}!")
             }.onFailure { err ->
@@ -438,19 +514,62 @@ class PgViewModel(private val repository: PgRepository) : ViewModel() {
     }
 
     fun loginDemoCustomer() {
+        val factory = demoSessionFactory ?: return
+        if (_isDemoSession.value) return
         viewModelScope.launch {
             _authError.value = null
-            val demoTenant = repository.loginDemoCustomer(_selectedBillingMonth.value)
-            _snackbarMessages.tryEmit("Demo Customer: Signed in as ${demoTenant.fullName}")
+            val handle = factory()
+            val result = runCatching {
+                handle.repository.loginDemoCustomer(BillingMonthUtil.currentMonthKey())
+            }
+            result.onSuccess { demoTenant ->
+                activeDemoHandle = handle
+                resetFilters()
+                _activeRepository.value = handle.repository
+                _isDemoSession.value = true
+                _snackbarMessages.tryEmit("Demo sandbox: ${demoTenant.fullName} (real data untouched)")
+            }.onFailure { err ->
+                withContext(Dispatchers.IO) { runCatching { handle.close() } }
+                _authError.value = err.message ?: "Unable to start demo sandbox."
+            }
         }
     }
 
     fun logout() {
         viewModelScope.launch {
             _authError.value = null
-            repository.logout()
-            _snackbarMessages.tryEmit("Signed out")
+            if (_isDemoSession.value) {
+                val handleToClose = activeDemoHandle
+                activeDemoHandle = null
+                _isDemoSession.value = false
+                resetFilters()
+                _activeRepository.value = realRepository
+                withContext(Dispatchers.IO) {
+                    runCatching { handleToClose?.close() }
+                }
+                _snackbarMessages.tryEmit("Exited demo sandbox")
+            } else {
+                realRepository.logout()
+                _snackbarMessages.tryEmit("Signed out")
+            }
         }
+    }
+
+    private fun resetFilters() {
+        _selectedBillingMonth.value = BillingMonthUtil.currentMonthKey()
+        _rentFilter.value = RentFilter.ALL
+        _issueFilter.value = IssueFilter.ACTIVE
+        _selectedFloor.value = null
+        _vacantOnly.value = false
+        _tenantSearch.value = ""
+        _showVacatedTenants.value = false
+    }
+
+    override fun onCleared() {
+        val handleToClose = activeDemoHandle
+        activeDemoHandle = null
+        runCatching { handleToClose?.close() }
+        super.onCleared()
     }
 
     // Customer actions
@@ -611,8 +730,9 @@ class PgViewModel(private val repository: PgRepository) : ViewModel() {
 
     // Owner Mutations
     fun saveProfile(profile: PgProfileEntity) {
+        if (_isDemoSession.value) return
         viewModelScope.launch {
-            repository.saveProfile(profile)
+            realRepository.saveProfile(profile)
             _snackbarMessages.tryEmit("Property details saved")
         }
     }
@@ -628,8 +748,12 @@ class PgViewModel(private val repository: PgRepository) : ViewModel() {
         newPin: String,
         onResult: (Result<Unit>) -> Unit
     ) {
+        if (_isDemoSession.value) {
+            onResult(Result.failure(IllegalStateException("Owner PIN cannot be changed in demo mode.")))
+            return
+        }
         viewModelScope.launch {
-            val result = repository.changeOwnerPin(currentPin, newPin)
+            val result = realRepository.changeOwnerPin(currentPin, newPin)
             if (result.isSuccess) {
                 _snackbarMessages.tryEmit("Owner PIN updated")
             }
@@ -774,31 +898,28 @@ class PgViewModel(private val repository: PgRepository) : ViewModel() {
     }
 
     fun loadSamplePgData() {
+        if (_isDemoSession.value) return
         viewModelScope.launch {
-            repository.loadSamplePgData(_selectedBillingMonth.value)
+            realRepository.loadSamplePgData(_selectedBillingMonth.value)
             _snackbarMessages.tryEmit("Sample PG loaded — customize anytime")
         }
     }
 
     fun resetDemoData() {
+        if (_isDemoSession.value) return
         viewModelScope.launch {
             val currentMonth = BillingMonthUtil.currentMonthKey()
-            _selectedBillingMonth.value = currentMonth
-            _rentFilter.value = RentFilter.ALL
-            _issueFilter.value = IssueFilter.ACTIVE
-            _selectedFloor.value = null
-            _vacantOnly.value = false
-            _tenantSearch.value = ""
-            _showVacatedTenants.value = false
-            repository.resetDemoData(currentMonth)
+            resetFilters()
+            realRepository.resetDemoData(currentMonth)
             _snackbarMessages.tryEmit("Demo PG data reset to fresh sample")
         }
     }
 
     fun applyLateFeesForSelectedMonth() {
+        if (_isDemoSession.value) return
         viewModelScope.launch {
             val month = _selectedBillingMonth.value
-            val count = repository.applyLateFeesToOverdue(month)
+            val count = realRepository.applyLateFeesToOverdue(month)
             if (count > 0) {
                 _snackbarMessages.tryEmit("Applied late fees to $count overdue bill${if (count == 1) "" else "s"}")
             } else {
@@ -808,17 +929,22 @@ class PgViewModel(private val repository: PgRepository) : ViewModel() {
     }
 
     fun waiveLateFee(record: RentRecordEntity) {
+        if (_isDemoSession.value) return
         viewModelScope.launch {
-            repository.waiveLateFee(record)
+            realRepository.waiveLateFee(record)
             _snackbarMessages.tryEmit("Late fee waived")
         }
     }
 
-    suspend fun exportBackupJson(): String = repository.exportBackupJson()
+    suspend fun exportBackupJson(): String {
+        check(!_isDemoSession.value) { "Backups cannot be exported from demo mode." }
+        return realRepository.exportBackupJson()
+    }
 
     fun restoreBackup(bundle: com.example.data.backup.PgBackupBundle) {
+        if (_isDemoSession.value) return
         viewModelScope.launch {
-            repository.restoreBackup(bundle)
+            realRepository.restoreBackup(bundle)
             _snackbarMessages.tryEmit("Restored backup: ${bundle.summaryLabel}")
         }
     }
@@ -832,15 +958,19 @@ class PgViewModel(private val repository: PgRepository) : ViewModel() {
         val rooms: List<RoomEntity>,
         val tenants: List<TenantEntity>,
         val rentRecords: List<RentRecordEntity>,
-        val issues: List<MaintenanceIssueEntity>
+        val issues: List<MaintenanceIssueEntity>,
+        val payments: List<PaymentEntity>
     )
 }
 
-class PgViewModelFactory(private val repository: PgRepository) : ViewModelProvider.Factory {
+class PgViewModelFactory(
+    private val repository: PgRepository,
+    private val demoSessionFactory: (() -> DemoSessionHandle)? = null
+) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         if (modelClass.isAssignableFrom(PgViewModel::class.java)) {
-            return PgViewModel(repository) as T
+            return PgViewModel(repository, demoSessionFactory) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
     }

@@ -812,7 +812,7 @@ fun ChangeOwnerPinDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "Verify your current 4-digit PIN before setting a new one. Default PIN is 1234 if unchanged.",
+                    text = "Verify your current 4-digit PIN before setting a new one.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

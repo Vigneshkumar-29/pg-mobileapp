@@ -5,11 +5,15 @@ import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import com.example.data.model.MaintenanceIssueEntity
 import com.example.data.model.MoveOutNoticeEntity
+import com.example.data.model.PAYMENT_MODE_DEPOSIT_DEDUCTION
+import com.example.data.model.PaymentEntity
 import com.example.data.model.PgProfileEntity
 import com.example.data.model.RentRecordEntity
+import com.example.data.model.RentStatus
 import com.example.data.model.RoomEntity
 import com.example.data.model.TenantEntity
 import com.example.data.model.UserSessionEntity
@@ -98,8 +102,244 @@ interface PgDao {
     @Query("DELETE FROM rent_records WHERE tenantId = :tenantId")
     suspend fun deleteRentRecordsForTenant(tenantId: Long)
 
+    @Query("SELECT * FROM rent_records WHERE id = :rentRecordId LIMIT 1")
+    suspend fun getRentRecordById(rentRecordId: Long): RentRecordEntity?
+
     @Query("UPDATE rent_records SET roomId = :roomId WHERE tenantId = :tenantId AND status != 'PAID'")
     suspend fun updateRoomForUnpaidRentRecords(tenantId: Long, roomId: Long)
+
+    // Payments (single source of truth for RentRecordEntity.amountPaid)
+    @Query("SELECT * FROM payments ORDER BY paidAtMillis DESC, id DESC")
+    fun observeAllPayments(): Flow<List<PaymentEntity>>
+
+    @Query("SELECT * FROM payments ORDER BY paidAtMillis ASC, id ASC")
+    suspend fun getAllPaymentsOnce(): List<PaymentEntity>
+
+    @Query("SELECT * FROM payments WHERE rentRecordId = :rentRecordId ORDER BY paidAtMillis ASC, id ASC")
+    suspend fun getPaymentsForRentRecordOnce(rentRecordId: Long): List<PaymentEntity>
+
+    @Query("SELECT COALESCE(SUM(amount), 0) FROM payments WHERE rentRecordId = :rentRecordId")
+    suspend fun getTotalPaidForRentRecord(rentRecordId: Long): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPayment(payment: PaymentEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPayments(payments: List<PaymentEntity>)
+
+    @Query("DELETE FROM payments WHERE rentRecordId = :rentRecordId")
+    suspend fun deletePaymentsForRentRecord(rentRecordId: Long)
+
+    @Query("DELETE FROM payments WHERE tenantId = :tenantId")
+    suspend fun deletePaymentsForTenant(tenantId: Long)
+
+    @Query("DELETE FROM payments")
+    suspend fun clearPayments()
+
+    @Transaction
+    suspend fun deleteRentRecordAndPayments(record: RentRecordEntity) {
+        deletePaymentsForRentRecord(record.id)
+        deleteRentRecord(record)
+    }
+
+    @Transaction
+    suspend fun deleteTenantAndHistory(tenant: TenantEntity) {
+        deletePaymentsForTenant(tenant.id)
+        deleteRentRecordsForTenant(tenant.id)
+        deleteMoveOutNoticesForTenant(tenant.id)
+        unlinkIssuesForTenant(tenant.id)
+        deleteTenant(tenant)
+    }
+
+    @Transaction
+    suspend fun recordPaymentForRentRecord(
+        recordId: Long,
+        amount: Int,
+        paymentMode: String,
+        paidAtMillis: Long,
+        referenceNote: String,
+        clearSubmitted: Boolean = false
+    ): RentRecordEntity? {
+        val current = getRentRecordById(recordId) ?: return null
+        if (amount > 0) {
+            insertPayment(
+                PaymentEntity(
+                    rentRecordId = current.id,
+                    tenantId = current.tenantId,
+                    amount = amount,
+                    paymentMode = paymentMode,
+                    paidAtMillis = paidAtMillis,
+                    referenceNote = referenceNote.trim()
+                )
+            )
+        }
+        val totalPaid = getTotalPaidForRentRecord(current.id)
+        val newStatus = when {
+            totalPaid >= current.amountDue -> RentStatus.PAID
+            totalPaid > 0 -> RentStatus.PARTIAL
+            else -> RentStatus.PENDING
+        }
+        val updated = current.copy(
+            amountPaid = totalPaid,
+            status = newStatus.name,
+            paymentMode = if (totalPaid > 0) paymentMode else "",
+            paidDateMillis = if (totalPaid > 0) paidAtMillis else null,
+            note = referenceNote.trim(),
+            submittedAmount = if (clearSubmitted) 0 else current.submittedAmount,
+            submittedMode = if (clearSubmitted) "" else current.submittedMode,
+            submittedRef = if (clearSubmitted) "" else current.submittedRef,
+            submittedAtMillis = if (clearSubmitted) null else current.submittedAtMillis
+        )
+        updateRentRecord(updated)
+        return updated
+    }
+
+    @Transaction
+    suspend fun setRentPaymentsToTotal(
+        record: RentRecordEntity,
+        targetTotalPaid: Int,
+        paymentMode: String,
+        paidAtMillis: Long,
+        note: String
+    ): RentRecordEntity {
+        val recordId = if (record.id == 0L) insertRentRecord(record.copy(amountPaid = 0)) else record.id
+        val current = getRentRecordById(recordId) ?: record.copy(id = recordId)
+        val currentTotal = getTotalPaidForRentRecord(recordId)
+        val clampedTarget = targetTotalPaid.coerceAtLeast(0)
+        val cleanNote = note.trim()
+
+        when {
+            clampedTarget == 0 -> {
+                deletePaymentsForRentRecord(recordId)
+            }
+            clampedTarget > currentTotal -> {
+                insertPayment(
+                    PaymentEntity(
+                        rentRecordId = recordId,
+                        tenantId = current.tenantId,
+                        amount = clampedTarget - currentTotal,
+                        paymentMode = paymentMode,
+                        paidAtMillis = paidAtMillis,
+                        referenceNote = cleanNote
+                    )
+                )
+            }
+            clampedTarget < currentTotal -> {
+                deletePaymentsForRentRecord(recordId)
+                insertPayment(
+                    PaymentEntity(
+                        rentRecordId = recordId,
+                        tenantId = current.tenantId,
+                        amount = clampedTarget,
+                        paymentMode = paymentMode,
+                        paidAtMillis = paidAtMillis,
+                        referenceNote = cleanNote
+                    )
+                )
+            }
+        }
+
+        val totalPaid = getTotalPaidForRentRecord(recordId)
+        val newStatus = when {
+            totalPaid >= current.amountDue -> RentStatus.PAID
+            totalPaid > 0 -> RentStatus.PARTIAL
+            else -> RentStatus.PENDING
+        }
+        val updated = current.copy(
+            amountPaid = totalPaid,
+            status = newStatus.name,
+            paymentMode = if (totalPaid > 0) paymentMode else "",
+            paidDateMillis = if (totalPaid > 0) paidAtMillis else null,
+            note = cleanNote,
+            submittedAmount = 0,
+            submittedMode = "",
+            submittedRef = "",
+            submittedAtMillis = null
+        )
+        updateRentRecord(updated)
+        return updated
+    }
+
+    @Transaction
+    suspend fun settleMoveOutWithDepositPayments(
+        notice: MoveOutNoticeEntity,
+        pendingRentDeducted: Int,
+        otherDeductions: Int,
+        deductionNote: String,
+        settledAtMillis: Long
+    ) {
+        val safePending = pendingRentDeducted.coerceAtLeast(0)
+        val safeOther = otherDeductions.coerceAtLeast(0)
+        val netRefund = (notice.depositHeld - safePending - safeOther).coerceAtLeast(0)
+        val cleanNote = deductionNote.trim()
+        val paymentRef = cleanNote.ifBlank { "Security deposit deduction on move-out" }
+
+        var remaining = safePending
+        if (remaining > 0) {
+            val tenantRecords = getRentRecordsForTenantOnce(notice.tenantId)
+                .sortedWith(compareBy({ it.billingMonth }, { it.id }))
+            for (rec in tenantRecords) {
+                if (remaining <= 0) break
+                val alreadyPaid = getTotalPaidForRentRecord(rec.id)
+                val balance = (rec.amountDue - alreadyPaid).coerceAtLeast(0)
+                if (balance <= 0) continue
+
+                val applied = minOf(remaining, balance)
+                insertPayment(
+                    PaymentEntity(
+                        rentRecordId = rec.id,
+                        tenantId = notice.tenantId,
+                        amount = applied,
+                        paymentMode = PAYMENT_MODE_DEPOSIT_DEDUCTION,
+                        paidAtMillis = settledAtMillis,
+                        referenceNote = paymentRef
+                    )
+                )
+                val newPaid = getTotalPaidForRentRecord(rec.id)
+                val newStatus = if (newPaid >= rec.amountDue) RentStatus.PAID else RentStatus.PARTIAL
+                val updatedNote = when {
+                    rec.note.isBlank() -> "Deposit Deduction · $paymentRef"
+                    rec.note.contains("Deposit Deduction") -> rec.note
+                    else -> "${rec.note} | Deposit Deduction · $paymentRef"
+                }
+                updateRentRecord(
+                    rec.copy(
+                        amountPaid = newPaid,
+                        status = newStatus.name,
+                        paymentMode = PAYMENT_MODE_DEPOSIT_DEDUCTION,
+                        paidDateMillis = settledAtMillis,
+                        note = updatedNote,
+                        submittedAmount = 0,
+                        submittedMode = "",
+                        submittedRef = "",
+                        submittedAtMillis = null
+                    )
+                )
+                remaining -= applied
+            }
+        }
+
+        updateMoveOutNotice(
+            notice.copy(
+                status = "SETTLED",
+                pendingRentDeducted = safePending,
+                otherDeductions = safeOther,
+                deductionNote = cleanNote,
+                netRefundAmount = netRefund,
+                settledAtMillis = settledAtMillis
+            )
+        )
+
+        val tenant = getTenantById(notice.tenantId)
+        if (tenant != null && tenant.isActive) {
+            updateTenant(
+                tenant.copy(
+                    isActive = false,
+                    checkOutDateMillis = settledAtMillis
+                )
+            )
+        }
+    }
 
     // Maintenance Issues
     @Query("SELECT * FROM maintenance_issues ORDER BY CASE status WHEN 'OPEN' THEN 0 WHEN 'IN_PROGRESS' THEN 1 ELSE 2 END, CASE priority WHEN 'URGENT' THEN 0 WHEN 'MEDIUM' THEN 1 ELSE 2 END, createdAtMillis DESC")
@@ -179,17 +419,19 @@ interface PgDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertIssues(issues: List<MaintenanceIssueEntity>)
 
-    @androidx.room.Transaction
+    @Transaction
     suspend fun replaceAllData(
         profile: PgProfileEntity,
         rooms: List<RoomEntity>,
         tenants: List<TenantEntity>,
         rentRecords: List<RentRecordEntity>,
         moveOutNotices: List<MoveOutNoticeEntity>,
-        issues: List<MaintenanceIssueEntity>
+        issues: List<MaintenanceIssueEntity>,
+        payments: List<PaymentEntity> = emptyList()
     ) {
         clearIssues()
         clearMoveOutNotices()
+        clearPayments()
         clearRentRecords()
         clearTenants()
         clearRooms()
@@ -197,6 +439,7 @@ interface PgDao {
         if (rooms.isNotEmpty()) insertRooms(rooms)
         if (tenants.isNotEmpty()) insertTenants(tenants)
         if (rentRecords.isNotEmpty()) insertRentRecords(rentRecords)
+        if (payments.isNotEmpty()) insertPayments(payments)
         if (moveOutNotices.isNotEmpty()) insertMoveOutNotices(moveOutNotices)
         if (issues.isNotEmpty()) insertIssues(issues)
     }

@@ -1,6 +1,7 @@
 package com.example.data.model
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 enum class UserRole {
@@ -32,7 +33,7 @@ data class PgProfileEntity(
     val managerPhone: String = "",
     val currencySymbol: String = "₹",
     val rentDueDay: Int = 5,
-    val ownerPin: String = "1234",
+    val ownerPin: String = "",
     val upiId: String = "",
     val lateFeeEnabled: Boolean = false,
     val lateFeeGraceDays: Int = 3,
@@ -40,6 +41,7 @@ data class PgProfileEntity(
     val lateFeeAmount: Int = 100,
     val themeMode: String = ThemeMode.SYSTEM.name
 ) {
+    val hasOwnerPin: Boolean get() = ownerPin.isNotBlank()
     val lateFeeRuleType: LateFeeType get() = LateFeeType.fromName(lateFeeType)
     val appThemeMode: ThemeMode get() = ThemeMode.fromName(themeMode)
 }
@@ -115,6 +117,7 @@ data class RentRecordEntity(
     val electricityCharge: Int = 0,
     val extraAdjustment: Int = 0, // Positive = extra, negative = deduction/cut
     val lateFeeApplied: Int = 0,
+    val lateFeeWaived: Boolean = false,
     val amountDue: Int,
     val amountPaid: Int = 0,
     val status: String = RentStatus.PENDING.name,
@@ -133,6 +136,25 @@ data class RentRecordEntity(
     val hasVariableCharges: Boolean
         get() = electricityCharge != 0 || extraAdjustment != 0 || lateFeeApplied != 0
 }
+
+@Entity(
+    tableName = "payments",
+    indices = [
+        Index(value = ["rentRecordId"]),
+        Index(value = ["tenantId"])
+    ]
+)
+data class PaymentEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val rentRecordId: Long,
+    val tenantId: Long,
+    val amount: Int,
+    val paymentMode: String,
+    val paidAtMillis: Long = System.currentTimeMillis(),
+    val referenceNote: String = ""
+)
+
+const val PAYMENT_MODE_DEPOSIT_DEDUCTION = "Deposit Deduction"
 
 @Entity(tableName = "move_out_notices")
 data class MoveOutNoticeEntity(
@@ -275,7 +297,8 @@ data class RentRecordWithDetails(
     val balanceDue: Int get() = (record.amountDue - record.amountPaid).coerceAtLeast(0)
     val rentStatus: RentStatus get() = RentStatus.fromName(record.status)
     val isOverdue: Boolean get() = overdueDays > 0 && rentStatus != RentStatus.PAID && rentStatus != RentStatus.VERIFYING
-    val pendingLateFeeDelta: Int get() = (suggestedLateFee - record.lateFeeApplied).coerceAtLeast(0)
+    val pendingLateFeeDelta: Int
+        get() = if (record.lateFeeWaived) 0 else (suggestedLateFee - record.lateFeeApplied).coerceAtLeast(0)
 }
 
 data class DashboardSummary(

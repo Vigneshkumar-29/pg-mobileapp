@@ -3,11 +3,13 @@ package com.example.data.backup
 import com.example.data.model.LateFeeType
 import com.example.data.model.MaintenanceIssueEntity
 import com.example.data.model.MoveOutNoticeEntity
+import com.example.data.model.PaymentEntity
 import com.example.data.model.PgProfileEntity
 import com.example.data.model.RentRecordEntity
 import com.example.data.model.RoomEntity
 import com.example.data.model.TenantEntity
 import com.example.data.model.ThemeMode
+import com.example.data.security.OwnerPinHasher
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -19,16 +21,17 @@ data class PgBackupBundle(
     val tenants: List<TenantEntity>,
     val rentRecords: List<RentRecordEntity>,
     val moveOutNotices: List<MoveOutNoticeEntity>,
-    val issues: List<MaintenanceIssueEntity>
+    val issues: List<MaintenanceIssueEntity>,
+    val payments: List<PaymentEntity> = emptyList()
 ) {
     val summaryLabel: String
-        get() = "${rooms.size} rooms, ${tenants.size} tenants, ${rentRecords.size} bills, ${moveOutNotices.size} notices, ${issues.size} issues"
+        get() = "${rooms.size} rooms, ${tenants.size} tenants, ${rentRecords.size} bills, ${payments.size} payments, ${moveOutNotices.size} notices, ${issues.size} issues"
 }
 
 object PgBackupManager {
 
     private const val APP_TAG = "NestPG"
-    private const val SCHEMA_VERSION = 1
+    const val SCHEMA_VERSION = 2
 
     fun serialize(bundle: PgBackupBundle): String {
         val root = JSONObject().apply {
@@ -39,6 +42,7 @@ object PgBackupManager {
             put("rooms", JSONArray().apply { bundle.rooms.forEach { put(roomToJson(it)) } })
             put("tenants", JSONArray().apply { bundle.tenants.forEach { put(tenantToJson(it)) } })
             put("rentRecords", JSONArray().apply { bundle.rentRecords.forEach { put(rentToJson(it)) } })
+            put("payments", JSONArray().apply { bundle.payments.forEach { put(paymentToJson(it)) } })
             put("moveOutNotices", JSONArray().apply { bundle.moveOutNotices.forEach { put(moveOutToJson(it)) } })
             put("issues", JSONArray().apply { bundle.issues.forEach { put(issueToJson(it)) } })
         }
@@ -63,6 +67,22 @@ object PgBackupManager {
             val rooms = parseArray(root.optJSONArray("rooms"), ::jsonToRoom)
             val tenants = parseArray(root.optJSONArray("tenants"), ::jsonToTenant)
             val rentRecords = parseArray(root.optJSONArray("rentRecords"), ::jsonToRent)
+            val paymentsArray = root.optJSONArray("payments")
+            val payments = if (paymentsArray != null) {
+                parseArray(paymentsArray, ::jsonToPayment)
+            } else {
+                // Legacy v1 backup without a payments array: synthesize one row per paid/partial bill
+                rentRecords.filter { it.amountPaid > 0 }.map { rec ->
+                    PaymentEntity(
+                        rentRecordId = rec.id,
+                        tenantId = rec.tenantId,
+                        amount = rec.amountPaid,
+                        paymentMode = rec.paymentMode.ifBlank { "Migrated Payment" },
+                        paidAtMillis = rec.paidDateMillis ?: 0L,
+                        referenceNote = rec.note.ifBlank { "Migrated from rent record" }
+                    )
+                }
+            }
             val moveOutNotices = parseArray(root.optJSONArray("moveOutNotices"), ::jsonToMoveOut)
             val issues = parseArray(root.optJSONArray("issues"), ::jsonToIssue)
 
@@ -74,7 +94,8 @@ object PgBackupManager {
                 tenants = tenants,
                 rentRecords = rentRecords,
                 moveOutNotices = moveOutNotices,
-                issues = issues
+                issues = issues,
+                payments = payments
             )
         }
     }
@@ -96,7 +117,12 @@ object PgBackupManager {
         put("managerPhone", p.managerPhone)
         put("currencySymbol", "₹")
         put("rentDueDay", p.rentDueDay)
-        put("ownerPin", p.ownerPin)
+        val safePin = when {
+            OwnerPinHasher.isHashedPin(p.ownerPin) -> p.ownerPin
+            OwnerPinHasher.isLegacyPlaintextPin(p.ownerPin) -> OwnerPinHasher.hashPin(p.ownerPin)
+            else -> ""
+        }
+        put("ownerPin", safePin)
         put("upiId", p.upiId)
         put("lateFeeEnabled", p.lateFeeEnabled)
         put("lateFeeGraceDays", p.lateFeeGraceDays)
@@ -105,22 +131,30 @@ object PgBackupManager {
         put("themeMode", p.themeMode)
     }
 
-    private fun jsonToProfile(o: JSONObject) = PgProfileEntity(
-        id = 1,
-        propertyName = o.optString("propertyName", "My PG Residence"),
-        address = o.optString("address", ""),
-        managerName = o.optString("managerName", ""),
-        managerPhone = o.optString("managerPhone", ""),
-        currencySymbol = "₹",
-        rentDueDay = o.optInt("rentDueDay", 5).coerceIn(1, 28),
-        ownerPin = o.optString("ownerPin", "1234").ifBlank { "1234" },
-        upiId = o.optString("upiId", ""),
-        lateFeeEnabled = o.optBoolean("lateFeeEnabled", false),
-        lateFeeGraceDays = o.optInt("lateFeeGraceDays", 3).coerceIn(0, 30),
-        lateFeeType = LateFeeType.fromName(o.optString("lateFeeType", LateFeeType.FLAT.name)).name,
-        lateFeeAmount = o.optInt("lateFeeAmount", 100).coerceAtLeast(0),
-        themeMode = ThemeMode.fromName(o.optString("themeMode", ThemeMode.SYSTEM.name)).name
-    )
+    private fun jsonToProfile(o: JSONObject): PgProfileEntity {
+        val rawPin = o.optString("ownerPin", "").trim()
+        val safePin = when {
+            OwnerPinHasher.isHashedPin(rawPin) -> rawPin
+            OwnerPinHasher.isLegacyPlaintextPin(rawPin) -> OwnerPinHasher.hashPin(rawPin)
+            else -> ""
+        }
+        return PgProfileEntity(
+            id = 1,
+            propertyName = o.optString("propertyName", "My PG Residence"),
+            address = o.optString("address", ""),
+            managerName = o.optString("managerName", ""),
+            managerPhone = o.optString("managerPhone", ""),
+            currencySymbol = "₹",
+            rentDueDay = o.optInt("rentDueDay", 5).coerceIn(1, 28),
+            ownerPin = safePin,
+            upiId = o.optString("upiId", ""),
+            lateFeeEnabled = o.optBoolean("lateFeeEnabled", false),
+            lateFeeGraceDays = o.optInt("lateFeeGraceDays", 3).coerceIn(0, 30),
+            lateFeeType = LateFeeType.fromName(o.optString("lateFeeType", LateFeeType.FLAT.name)).name,
+            lateFeeAmount = o.optInt("lateFeeAmount", 100).coerceAtLeast(0),
+            themeMode = ThemeMode.fromName(o.optString("themeMode", ThemeMode.SYSTEM.name)).name
+        )
+    }
 
     private fun roomToJson(r: RoomEntity) = JSONObject().apply {
         put("id", r.id)
@@ -191,6 +225,7 @@ object PgBackupManager {
         put("electricityCharge", r.electricityCharge)
         put("extraAdjustment", r.extraAdjustment)
         put("lateFeeApplied", r.lateFeeApplied)
+        put("lateFeeWaived", r.lateFeeWaived)
         put("amountDue", r.amountDue)
         put("amountPaid", r.amountPaid)
         put("status", r.status)
@@ -212,6 +247,7 @@ object PgBackupManager {
         electricityCharge = o.optInt("electricityCharge", 0),
         extraAdjustment = o.optInt("extraAdjustment", 0),
         lateFeeApplied = o.optInt("lateFeeApplied", 0).coerceAtLeast(0),
+        lateFeeWaived = o.optBoolean("lateFeeWaived", false),
         amountDue = o.optInt("amountDue", 0).coerceAtLeast(0),
         amountPaid = o.optInt("amountPaid", 0).coerceAtLeast(0),
         status = o.optString("status", "PENDING"),
@@ -222,6 +258,26 @@ object PgBackupManager {
         submittedMode = o.optString("submittedMode", ""),
         submittedRef = o.optString("submittedRef", ""),
         submittedAtMillis = if (o.isNull("submittedAtMillis")) null else o.optLong("submittedAtMillis")
+    )
+
+    private fun paymentToJson(p: PaymentEntity) = JSONObject().apply {
+        put("id", p.id)
+        put("rentRecordId", p.rentRecordId)
+        put("tenantId", p.tenantId)
+        put("amount", p.amount)
+        put("paymentMode", p.paymentMode)
+        put("paidAtMillis", p.paidAtMillis)
+        put("referenceNote", p.referenceNote)
+    }
+
+    private fun jsonToPayment(o: JSONObject) = PaymentEntity(
+        id = o.optLong("id", 0L),
+        rentRecordId = o.optLong("rentRecordId", 0L),
+        tenantId = o.optLong("tenantId", 0L),
+        amount = o.optInt("amount", 0).coerceAtLeast(0),
+        paymentMode = o.optString("paymentMode", "Migrated Payment"),
+        paidAtMillis = o.optLong("paidAtMillis", 0L),
+        referenceNote = o.optString("referenceNote", "")
     )
 
     private fun moveOutToJson(m: MoveOutNoticeEntity) = JSONObject().apply {

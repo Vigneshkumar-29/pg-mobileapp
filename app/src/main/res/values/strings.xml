@@ -102,14 +102,20 @@
     <string name="owner_login_title">Owner Workspace</string>
     <string name="owner_login_desc">Manage rooms, check-ins, monthly rent &amp; UTR verification, move-outs, and complaints.</string>
     <string name="owner_pin_label">4-Digit Owner PIN</string>
-    <string name="owner_pin_hint">Default PIN is 1234 (changeable in Profile &amp; Settings)</string>
+    <string name="owner_pin_hint">Enter the 4-digit PIN you set for this property.</string>
+    <string name="owner_setup_title">Create Your Owner PIN</string>
+    <string name="owner_setup_desc">Set a private 4-digit PIN before opening your PG workspace. It is stored securely as a salted hash on this device.</string>
+    <string name="owner_setup_pin_label">New 4-Digit PIN</string>
+    <string name="owner_setup_confirm_label">Confirm 4-Digit PIN</string>
+    <string name="btn_save_owner_pin">Set PIN &amp; Continue</string>
     <string name="btn_sign_in_owner">Sign In as Owner</string>
     <string name="customer_login_title">Resident Portal</string>
     <string name="customer_login_desc">Check your room &amp; rent bills, submit payments for verification, file move-out notices, and track complaints.</string>
     <string name="customer_phone_label">Registered Phone Number</string>
     <string name="btn_sign_in_customer">Sign In as Customer</string>
     <string name="btn_try_demo_customer">Try Demo Customer</string>
-    <string name="customer_checkin_note">New resident? Ask your PG Owner to check you in first, or explore with the demo account.</string>
+    <string name="customer_checkin_note">New resident? Ask your PG Owner to check you in first.</string>
+    <string name="demo_sandbox_banner">DEMO SANDBOX · Isolated from real data</string>
     <string name="action_sign_out">Switch Role / Sign Out</string>
     <string name="cd_sign_out">Sign out</string>
 

@@ -77,34 +77,116 @@ object BillingMonthUtil {
         }
     }
 
+    fun monthKeyFromMillis(millis: Long): String {
+        val cal = Calendar.getInstance().apply { timeInMillis = millis }
+        val year = cal.get(Calendar.YEAR)
+        val month = cal.get(Calendar.MONTH) + 1
+        return String.format(Locale.US, "%04d-%02d", year, month)
+    }
+
+    fun daysInMonth(monthKey: String): Int {
+        val parts = monthKey.split("-")
+        val year = parts.getOrNull(0)?.toIntOrNull() ?: return 30
+        val month = parts.getOrNull(1)?.toIntOrNull() ?: return 30
+        val cal = Calendar.getInstance().apply {
+            set(Calendar.YEAR, year)
+            set(Calendar.MONTH, (month - 1).coerceIn(0, 11))
+            set(Calendar.DAY_OF_MONTH, 1)
+        }
+        return cal.getActualMaximum(Calendar.DAY_OF_MONTH)
+    }
+
+    data class ProratedRent(
+        val baseRent: Int,
+        val billableDays: Int,
+        val totalDays: Int,
+        val isProrated: Boolean
+    ) {
+        val note: String
+            get() = if (isProrated) "Pro-rated: $billableDays/$totalDays days from check-in" else ""
+    }
+
+    /**
+     * Pro-rates rent for a tenant's check-in month (inclusive of the check-in day).
+     * Subsequent months return the full monthlyRent unchanged.
+     */
+    fun calculateRentForMonth(
+        monthlyRent: Int,
+        billingMonth: String,
+        checkInDateMillis: Long
+    ): ProratedRent {
+        val safeRent = monthlyRent.coerceAtLeast(0)
+        val totalDays = daysInMonth(billingMonth)
+        if (checkInDateMillis <= 0L) {
+            return ProratedRent(safeRent, totalDays, totalDays, isProrated = false)
+        }
+        val checkInMonth = monthKeyFromMillis(checkInDateMillis)
+        if (billingMonth != checkInMonth) {
+            return ProratedRent(safeRent, totalDays, totalDays, isProrated = false)
+        }
+        val checkInCal = Calendar.getInstance().apply { timeInMillis = checkInDateMillis }
+        val checkInDay = checkInCal.get(Calendar.DAY_OF_MONTH).coerceIn(1, totalDays)
+        val billableDays = (totalDays - checkInDay + 1).coerceIn(1, totalDays)
+        if (billableDays == totalDays) {
+            return ProratedRent(safeRent, totalDays, totalDays, isProrated = false)
+        }
+        val prorated = kotlin.math.round((safeRent.toDouble() * billableDays) / totalDays.toDouble()).toInt()
+        return ProratedRent(
+            baseRent = prorated.coerceAtLeast(0),
+            billableDays = billableDays,
+            totalDays = totalDays,
+            isProrated = true
+        )
+    }
+
+    private fun utcDayEpoch(year: Int, monthZeroBased: Int, dayOfMonth: Int): Long {
+        return Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+            clear()
+            set(Calendar.YEAR, year)
+            set(Calendar.MONTH, monthZeroBased.coerceIn(0, 11))
+            val maxDay = getActualMaximum(Calendar.DAY_OF_MONTH)
+            set(Calendar.DAY_OF_MONTH, dayOfMonth.coerceIn(1, maxDay))
+        }.timeInMillis / 86_400_000L
+    }
+
+    private fun utcDayEpochFromMillis(millis: Long): Long {
+        val local = Calendar.getInstance().apply { timeInMillis = millis }
+        return utcDayEpoch(
+            local.get(Calendar.YEAR),
+            local.get(Calendar.MONTH),
+            local.get(Calendar.DAY_OF_MONTH)
+        )
+    }
+
     /**
      * Returns how many calendar days past the billing month's rentDueDay today is.
-     * Returns 0 if today is on or before the due date.
+     * Never returns overdue (> 0) for bills before the tenant's check-in month or
+     * on/before the tenant's check-in date.
      */
-    fun daysOverdue(billingMonth: String, rentDueDay: Int): Int {
+    fun daysOverdue(
+        billingMonth: String,
+        rentDueDay: Int,
+        checkInDateMillis: Long? = null,
+        todayMillis: Long = System.currentTimeMillis()
+    ): Int {
         val parts = billingMonth.split("-")
         val year = parts.getOrNull(0)?.toIntOrNull() ?: return 0
         val month = parts.getOrNull(1)?.toIntOrNull() ?: return 0
 
-        val today = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
+        val todayDay = utcDayEpochFromMillis(todayMillis)
+        val dueDayEpoch = utcDayEpoch(year, (month - 1).coerceIn(0, 11), rentDueDay)
+
+        val effectiveDueDay = if (checkInDateMillis != null && checkInDateMillis > 0L) {
+            val checkInMonth = monthKeyFromMillis(checkInDateMillis)
+            if (billingMonth < checkInMonth) return 0
+            val checkInDayEpoch = utcDayEpochFromMillis(checkInDateMillis)
+            if (todayDay <= checkInDayEpoch) return 0
+            if (billingMonth == checkInMonth) maxOf(dueDayEpoch, checkInDayEpoch) else dueDayEpoch
+        } else {
+            dueDayEpoch
         }
-        val dueCal = Calendar.getInstance().apply {
-            set(Calendar.YEAR, year)
-            set(Calendar.MONTH, (month - 1).coerceIn(0, 11))
-            val maxDay = getActualMaximum(Calendar.DAY_OF_MONTH)
-            set(Calendar.DAY_OF_MONTH, rentDueDay.coerceIn(1, maxDay))
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }
-        val diffMillis = today.timeInMillis - dueCal.timeInMillis
-        if (diffMillis <= 0L) return 0
-        return (diffMillis / 86_400_000L).toInt()
+
+        return (todayDay - effectiveDueDay).toInt().coerceAtLeast(0)
     }
 
     fun computeSuggestedLateFee(

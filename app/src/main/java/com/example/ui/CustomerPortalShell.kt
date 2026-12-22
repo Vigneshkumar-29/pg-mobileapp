@@ -5,13 +5,16 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bed
@@ -33,6 +36,7 @@ import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -44,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.components.CustomerComplaintDialog
@@ -55,6 +60,7 @@ import com.example.ui.screens.CustomerComplaintsScreen
 import com.example.ui.screens.CustomerProfileScreen
 import com.example.ui.screens.CustomerRentScreen
 import com.example.ui.screens.CustomerStayScreen
+import com.example.ui.theme.DmMonoFontFamily
 import com.example.ui.theme.EditorialHoney
 import com.example.ui.theme.EditorialInk
 import com.example.ui.util.BillingMonthUtil
@@ -179,20 +185,42 @@ fun CustomerPortalShell(
                     }
                 }
 
-                Box(
+                Column(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight(),
-                    contentAlignment = Alignment.TopCenter
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    if (uiState.isDemoSession) {
+                        Surface(
+                            color = EditorialHoney,
+                            contentColor = EditorialInk,
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier
+                                .padding(top = 8.dp, bottom = 2.dp, start = 16.dp, end = 16.dp)
+                                .testTag("demo_sandbox_banner")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.demo_sandbox_banner),
+                                fontFamily = DmMonoFontFamily,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+
                     val contentModifier = Modifier
                         .fillMaxHeight()
+                        .fillMaxWidth()
                         .widthIn(max = 840.dp)
 
                     Crossfade(
                         targetState = currentDestination,
                         animationSpec = tween(durationMillis = 210),
-                        label = "customer_tab_transition"
+                        label = "customer_tab_transition",
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
                     ) { dest ->
                         when (dest) {
                             CustomerDestination.STAY -> {

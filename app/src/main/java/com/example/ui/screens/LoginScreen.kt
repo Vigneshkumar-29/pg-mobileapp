@@ -83,10 +83,238 @@ import com.example.ui.theme.LocalNestPgDarkTheme
 private enum class LoginTab { OWNER, CUSTOMER }
 
 @Composable
+fun OwnerPinSetupScreen(
+    propertyName: String,
+    authError: String?,
+    showDemoCustomer: Boolean,
+    onClearError: () -> Unit,
+    onSetupPin: (String) -> Unit,
+    onLoginDemoCustomer: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var newPin by remember { mutableStateOf("") }
+    var confirmPin by remember { mutableStateOf("") }
+    var pinVisible by remember { mutableStateOf(false) }
+    var localError by remember { mutableStateOf<String?>(null) }
+
+    val activeError = localError ?: authError
+    val transformation = if (pinVisible) VisualTransformation.None else PasswordVisualTransformation()
+
+    fun submitPin() {
+        when {
+            newPin.length != 4 -> localError = "PIN must be exactly 4 digits."
+            confirmPin.length != 4 -> localError = "Please confirm your 4-digit PIN."
+            newPin != confirmPin -> localError = "PINs do not match."
+            else -> {
+                localError = null
+                onClearError()
+                onSetupPin(newPin)
+            }
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .imePadding(),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 520.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(176.dp)
+                    .clip(RoundedCornerShape(24.dp))
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.img_pg_hero_1797341423109),
+                    contentDescription = stringResource(R.string.cd_hero_banner),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(HeroScrimTop, HeroScrimBottom)
+                            )
+                        )
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Surface(
+                        color = HeroChipOwnerBg,
+                        contentColor = EditorialInk,
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text(
+                            text = "FIRST-LAUNCH SECURITY",
+                            fontFamily = DmMonoFontFamily,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = propertyName,
+                            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White
+                        )
+                        Text(
+                            text = "Set up your private Owner PIN to get started",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = HeroSubtitleLight
+                        )
+                    }
+                }
+            }
+
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                shape = RoundedCornerShape(20.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = stringResource(R.string.owner_setup_title),
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = stringResource(R.string.owner_setup_desc),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = newPin,
+                        onValueChange = { value ->
+                            newPin = value.filter { it.isDigit() }.take(4)
+                            localError = null
+                            onClearError()
+                        },
+                        label = { Text(stringResource(R.string.owner_setup_pin_label)) },
+                        leadingIcon = { Icon(Icons.Filled.Key, contentDescription = null) },
+                        trailingIcon = {
+                            IconButton(onClick = { pinVisible = !pinVisible }) {
+                                Icon(
+                                    imageVector = if (pinVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                    contentDescription = if (pinVisible) "Hide PIN" else "Show PIN"
+                                )
+                            }
+                        },
+                        visualTransformation = transformation,
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.NumberPassword,
+                            imeAction = ImeAction.Next
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("setup_owner_pin_input")
+                    )
+
+                    OutlinedTextField(
+                        value = confirmPin,
+                        onValueChange = { value ->
+                            confirmPin = value.filter { it.isDigit() }.take(4)
+                            localError = null
+                            onClearError()
+                        },
+                        label = { Text(stringResource(R.string.owner_setup_confirm_label)) },
+                        leadingIcon = { Icon(Icons.Filled.AdminPanelSettings, contentDescription = null) },
+                        visualTransformation = transformation,
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.NumberPassword,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(onDone = { submitPin() }),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("setup_owner_pin_confirm_input")
+                    )
+
+                    if (activeError != null) {
+                        AuthErrorBanner(message = activeError)
+                    }
+
+                    Button(
+                        onClick = { submitPin() },
+                        enabled = newPin.length == 4 && confirmPin.length == 4,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("setup_owner_pin_submit_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.btn_save_owner_pin),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+
+                    if (showDemoCustomer) {
+                        FilledTonalButton(
+                            onClick = onLoginDemoCustomer,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("demo_customer_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.btn_try_demo_customer),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+@Composable
 fun LoginScreen(
     propertyName: String,
     activeTenantCount: Int,
     authError: String?,
+    showDemoCustomer: Boolean,
     onClearError: () -> Unit,
     onLoginOwner: (String) -> Unit,
     onLoginCustomer: (String) -> Unit,
@@ -395,24 +623,26 @@ fun LoginScreen(
                                     )
                                 }
 
-                                FilledTonalButton(
-                                    onClick = onLoginDemoCustomer,
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
-                                        .testTag("demo_customer_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.PlayArrow,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = stringResource(R.string.btn_try_demo_customer),
-                                        style = MaterialTheme.typography.labelLarge
-                                    )
+                                if (showDemoCustomer) {
+                                    FilledTonalButton(
+                                        onClick = onLoginDemoCustomer,
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("demo_customer_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.PlayArrow,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = stringResource(R.string.btn_try_demo_customer),
+                                            style = MaterialTheme.typography.labelLarge
+                                        )
+                                    }
                                 }
 
                                 RoleUseCasesCard(

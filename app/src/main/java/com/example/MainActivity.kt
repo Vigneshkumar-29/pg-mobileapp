@@ -13,6 +13,7 @@ import com.example.data.model.ThemeMode
 import com.example.data.repository.PgRepository
 import com.example.ui.NestPgApp
 import com.example.ui.theme.NestPgTheme
+import com.example.ui.viewmodel.DemoSessionHandle
 import com.example.ui.viewmodel.PgViewModel
 import com.example.ui.viewmodel.PgViewModelFactory
 
@@ -22,8 +23,19 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         val database = PgDatabase.getInstance(applicationContext)
-        val repository = PgRepository(database.pgDao())
-        val viewModelFactory = PgViewModelFactory(repository)
+        val repository = PgRepository(database.pgDao(), isDemoSandbox = false)
+        val demoSessionFactory: (() -> DemoSessionHandle)? = if (BuildConfig.DEBUG) {
+            {
+                val demoDb = PgDatabase.createInMemoryDemoInstance(applicationContext)
+                DemoSessionHandle(
+                    repository = PgRepository(demoDb.pgDao(), isDemoSandbox = true),
+                    close = { demoDb.close() }
+                )
+            }
+        } else {
+            null
+        }
+        val viewModelFactory = PgViewModelFactory(repository, demoSessionFactory)
 
         setContent {
             val pgViewModel: PgViewModel = viewModel(factory = viewModelFactory)
