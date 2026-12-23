@@ -244,6 +244,115 @@ class PaymentsAndSettlementTest {
     }
 
     @Test
+    fun `adding a payment never overwrites the rent record note`() = runTest {
+        val (roomId, tenant) = seedRoomAndTenant(monthlyRent = 10000)
+        val recordId = db.pgDao().insertRentRecord(
+            RentRecordEntity(
+                tenantId = tenant.id,
+                roomId = roomId,
+                billingMonth = "2026-12",
+                baseRent = 10000,
+                amountDue = 10000,
+                note = "Pro-rated + AC meter 40 units"
+            )
+        )
+
+        val record = db.pgDao().getRentRecordById(recordId)!!
+        repo.recordRentPayment(record, 4000, PaymentMode.UPI, "UPI ref 1234")
+        val afterFirst = db.pgDao().getRentRecordById(recordId)!!
+        assertEquals("Pro-rated + AC meter 40 units", afterFirst.note)
+        assertEquals("UPI ref 1234", db.pgDao().getPaymentsForRentRecordOnce(recordId).last().referenceNote)
+
+        repo.addPayment(recordId, 2000, PaymentMode.CASH.label, "Cash handed to warden")
+        val afterSecond = db.pgDao().getRentRecordById(recordId)!!
+        assertEquals("Pro-rated + AC meter 40 units", afterSecond.note)
+        assertEquals("Cash handed to warden", db.pgDao().getPaymentsForRentRecordOnce(recordId).last().referenceNote)
+
+        repo.createOrUpdateRentPaymentForTenant(tenant, "2026-12", 1000, PaymentMode.BANK_TRANSFER, "NEFT 5678")
+        val afterQuick = db.pgDao().getRentRecordById(recordId)!!
+        assertEquals("Pro-rated + AC meter 40 units", afterQuick.note)
+        assertEquals("NEFT 5678", db.pgDao().getPaymentsForRentRecordOnce(recordId).last().referenceNote)
+
+        // Customer proof approval saves verification note only on payment row, keeping bill note intact
+        repo.submitCustomerRentPayment(tenant, "2026-12", PaymentMode.UPI, "UTR5555").getOrThrow()
+        repo.approveCustomerRentPayment(db.pgDao().getRentRecordById(recordId)!!)
+        val afterApprove = db.pgDao().getRentRecordById(recordId)!!
+        assertEquals("Pro-rated + AC meter 40 units", afterApprove.note)
+        assertEquals("Verified · UTR5555", db.pgDao().getPaymentsForRentRecordOnce(recordId).last().referenceNote)
+    }
+
+    @Test
+    fun `payments larger than balance due are rejected without leaving rows or orphan bills`() = runTest {
+        val (roomId, tenant) = seedRoomAndTenant(monthlyRent = 10000)
+        val recordId = db.pgDao().insertRentRecord(
+            RentRecordEntity(
+                tenantId = tenant.id,
+                roomId = roomId,
+                billingMonth = "2026-11",
+                baseRent = 10000,
+                amountDue = 10000
+            )
+        )
+
+        repo.addPayment(recordId, 6000, PaymentMode.UPI.label, "Partial")
+        val rec = db.pgDao().getRentRecordById(recordId)!!
+
+        // Balance is 4000; attempting to add 4001 fails cleanly
+        var addRejected = false
+        try {
+            repo.recordRentPayment(rec, 4001, PaymentMode.CASH, "Too much")
+        } catch (_: IllegalArgumentException) {
+            addRejected = true
+        }
+        assertTrue(addRejected)
+        assertEquals(1, db.pgDao().getPaymentsForRentRecordOnce(recordId).size)
+        assertEquals(6000, db.pgDao().getRentRecordById(recordId)!!.amountPaid)
+
+        // Attempting to overpay on a brand-new bill rolls back transaction (no orphan bill)
+        var quickRejected = false
+        try {
+            repo.createOrUpdateRentPaymentForTenant(tenant, "2026-12", 10500, PaymentMode.UPI, "Overpay")
+        } catch (_: IllegalArgumentException) {
+            quickRejected = true
+        }
+        assertTrue(quickRejected)
+        assertTrue(db.pgDao().getRentRecordsForMonthOnce("2026-12").isEmpty())
+    }
+
+    @Test
+    fun `reversing a deposit deduction payment is blocked`() = runTest {
+        val (roomId, tenant) = seedRoomAndTenant(monthlyRent = 10000, securityDeposit = 15000)
+        val billId = db.pgDao().insertRentRecord(
+            RentRecordEntity(
+                tenantId = tenant.id,
+                roomId = roomId,
+                billingMonth = "2026-11",
+                baseRent = 10000,
+                amountDue = 10000,
+                status = RentStatus.PENDING.name
+            )
+        )
+        val noticeId = repo.submitMoveOutNotice(
+            tenant = tenant,
+            roomNumber = "101",
+            plannedVacateDateMillis = System.currentTimeMillis() + 86_400_000L * 10,
+            reason = "Moving out"
+        ).getOrThrow()
+        val notice = repo.moveOutNotices.first().first { it.id == noticeId }
+        repo.settleMoveOutAndVacate(notice, pendingRentDeducted = 10000, otherDeductions = 0, deductionNote = "Settled")
+
+        val depositPayment = db.pgDao().getPaymentsForRentRecordOnce(billId).single()
+        assertEquals(PAYMENT_MODE_DEPOSIT_DEDUCTION, depositPayment.paymentMode)
+
+        val result = repo.reversePayment(depositPayment.id, "Attempted reversal")
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull() is IllegalStateException)
+        assertEquals(1, db.pgDao().getPaymentsForRentRecordOnce(billId).size)
+        assertEquals(10000, db.pgDao().getRentRecordById(billId)!!.amountPaid)
+        assertEquals(RentStatus.PAID.name, db.pgDao().getRentRecordById(billId)!!.status)
+    }
+
+    @Test
     fun `approving customer payment inserts payment row and updates bill from payments`() = runTest {
         val (roomId, tenant) = seedRoomAndTenant(monthlyRent = 9000)
         val recordId = db.pgDao().insertRentRecord(

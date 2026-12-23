@@ -791,8 +791,12 @@ class PgViewModel(
     fun saveTenant(tenant: TenantEntity, createRentForSelectedMonth: Boolean = true) {
         viewModelScope.launch {
             val isNew = tenant.id == 0L
-            val monthKey = if (createRentForSelectedMonth) _selectedBillingMonth.value else null
-            repository.saveTenant(tenant, autoCreateRentForMonth = monthKey)
+            val currentMonth = BillingMonthUtil.currentMonthKey()
+            repository.saveTenant(
+                tenant,
+                autoCreateRentForMonth = if (createRentForSelectedMonth) currentMonth else null,
+                currentMonthKey = currentMonth
+            )
             _snackbarMessages.tryEmit(if (isNew) "${tenant.fullName} checked in" else "${tenant.fullName} updated")
         }
     }
@@ -841,9 +845,19 @@ class PgViewModel(
             _snackbarMessages.tryEmit("Enter a payment amount greater than zero")
             return
         }
+        val balanceDue = (record.amountDue - record.amountPaid).coerceAtLeast(0)
+        if (amountReceived > balanceDue) {
+            _snackbarMessages.tryEmit("Payment cannot exceed the balance due (${BillingMonthUtil.formatCurrency(balanceDue)})")
+            return
+        }
         viewModelScope.launch {
-            repository.recordRentPayment(record, amountReceived, paymentMode, note)
-            _snackbarMessages.tryEmit("Payment added")
+            runCatching {
+                repository.recordRentPayment(record, amountReceived, paymentMode, note)
+            }.onSuccess {
+                _snackbarMessages.tryEmit("Payment added")
+            }.onFailure { err ->
+                _snackbarMessages.tryEmit(err.message ?: "Unable to add payment")
+            }
         }
     }
 
@@ -865,8 +879,13 @@ class PgViewModel(
             return
         }
         viewModelScope.launch {
-            repository.recordRentPayment(record, remainingBalance, paymentMode, record.note)
-            _snackbarMessages.tryEmit("Marked as paid in full")
+            runCatching {
+                repository.recordRentPayment(record, remainingBalance, paymentMode, "Marked paid in full")
+            }.onSuccess {
+                _snackbarMessages.tryEmit("Marked as paid in full")
+            }.onFailure { err ->
+                _snackbarMessages.tryEmit(err.message ?: "Unable to mark paid in full")
+            }
         }
     }
 
@@ -881,14 +900,19 @@ class PgViewModel(
             return
         }
         viewModelScope.launch {
-            repository.createOrUpdateRentPaymentForTenant(
-                tenant = tenant,
-                billingMonth = _selectedBillingMonth.value,
-                amountReceived = amountReceived,
-                paymentMode = paymentMode,
-                note = note
-            )
-            _snackbarMessages.tryEmit("Payment recorded for ${tenant.fullName}")
+            runCatching {
+                repository.createOrUpdateRentPaymentForTenant(
+                    tenant = tenant,
+                    billingMonth = _selectedBillingMonth.value,
+                    amountReceived = amountReceived,
+                    paymentMode = paymentMode,
+                    note = note
+                )
+            }.onSuccess {
+                _snackbarMessages.tryEmit("Payment recorded for ${tenant.fullName}")
+            }.onFailure { err ->
+                _snackbarMessages.tryEmit(err.message ?: "Unable to record payment")
+            }
         }
     }
 

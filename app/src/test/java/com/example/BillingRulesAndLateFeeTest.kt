@@ -160,11 +160,12 @@ class BillingRulesAndLateFeeTest {
     }
 
     @Test
-    fun `saveTenant always bills check-in month prorated and never bills earlier months`() = runTest {
+    fun `saveTenant bills only real current month full for earlier checkin prorated for current and skips future`() = runTest {
         val roomId = seedRoom(rentPerBed = 15000)
 
-        // Case 1: autoCreateRentForMonth = null still bills the check-in month (pro-rated)
-        val t1Id = repo.saveTenant(
+        // Case 1: Check-in in an earlier month (Oct 2026) when current month is Dec 2026
+        // -> bills ONLY Dec 2026 at FULL rent (no Oct, no Nov, no future bill)
+        val tEarlierId = repo.saveTenant(
             TenantEntity(
                 roomId = roomId,
                 bedLabel = "Bed A",
@@ -172,19 +173,20 @@ class BillingRulesAndLateFeeTest {
                 phone = "+91 98000 11111",
                 monthlyRent = 15000,
                 securityDeposit = 20000,
-                checkInDateMillis = dateMillis(2026, 11, 21) // 10/30 days = 5000
+                checkInDateMillis = dateMillis(2026, 10, 15)
             ),
-            autoCreateRentForMonth = null
+            autoCreateRentForMonth = "2027-01",
+            currentMonthKey = "2026-12"
         )
-        val t1Bills = db.pgDao().getRentRecordsForTenantOnce(t1Id)
-        assertEquals(1, t1Bills.size)
-        assertEquals("2026-11", t1Bills[0].billingMonth)
-        assertEquals(5000, t1Bills[0].baseRent)
-        assertEquals(5000, t1Bills[0].amountDue)
-        assertTrue(t1Bills[0].note.contains("Pro-rated: 10/30"))
+        val earlierBills = db.pgDao().getRentRecordsForTenantOnce(tEarlierId)
+        assertEquals(listOf("2026-12"), earlierBills.map { it.billingMonth })
+        assertEquals(15000, earlierBills[0].baseRent)
+        assertEquals(15000, earlierBills[0].amountDue)
+        assertEquals("", earlierBills[0].note)
 
-        // Case 2: selected month is later -> bills both check-in month (pro-rated) and selected month (full)
-        val t2Id = repo.saveTenant(
+        // Case 2: Check-in in the real current month (Nov 21, 2026) when current month is Nov 2026
+        // -> bills ONLY Nov 2026 pro-rated (10/30 = 5000), ignoring future selected month Dec 2026
+        val tCurrentId = repo.saveTenant(
             TenantEntity(
                 roomId = roomId,
                 bedLabel = "Bed B",
@@ -192,17 +194,20 @@ class BillingRulesAndLateFeeTest {
                 phone = "+91 98000 22222",
                 monthlyRent = 15000,
                 securityDeposit = 20000,
-                checkInDateMillis = dateMillis(2026, 11, 16) // 15/30 days = 7500
+                checkInDateMillis = dateMillis(2026, 11, 21)
             ),
-            autoCreateRentForMonth = "2026-12"
+            autoCreateRentForMonth = "2026-12",
+            currentMonthKey = "2026-11"
         )
-        val t2Bills = db.pgDao().getRentRecordsForTenantOnce(t2Id).sortedBy { it.billingMonth }
-        assertEquals(listOf("2026-11", "2026-12"), t2Bills.map { it.billingMonth })
-        assertEquals(7500, t2Bills[0].amountDue)
-        assertEquals(15000, t2Bills[1].amountDue)
+        val currentBills = db.pgDao().getRentRecordsForTenantOnce(tCurrentId)
+        assertEquals(listOf("2026-11"), currentBills.map { it.billingMonth })
+        assertEquals(5000, currentBills[0].baseRent)
+        assertEquals(5000, currentBills[0].amountDue)
+        assertTrue(currentBills[0].note.contains("Pro-rated: 10/30"))
 
-        // Case 3: selected month is BEFORE check-in -> only bills check-in month
-        val t3Id = repo.saveTenant(
+        // Case 3: Check-in in a future month (Jan 2027) when current month is Dec 2026
+        // -> creates NO bill at all
+        val tFutureId = repo.saveTenant(
             TenantEntity(
                 roomId = roomId,
                 bedLabel = "Bed C",
@@ -210,15 +215,14 @@ class BillingRulesAndLateFeeTest {
                 phone = "+91 98000 33333",
                 monthlyRent = 15000,
                 securityDeposit = 20000,
-                checkInDateMillis = dateMillis(2026, 11, 11) // 20/30 days = 10000
+                checkInDateMillis = dateMillis(2027, 1, 5)
             ),
-            autoCreateRentForMonth = "2026-10"
+            autoCreateRentForMonth = "2027-01",
+            currentMonthKey = "2026-12"
         )
-        val t3Bills = db.pgDao().getRentRecordsForTenantOnce(t3Id)
-        assertEquals(listOf("2026-11"), t3Bills.map { it.billingMonth })
-        assertEquals(10000, t3Bills[0].amountDue)
+        assertTrue(db.pgDao().getRentRecordsForTenantOnce(tFutureId).isEmpty())
 
-        // generateMonthlyRentDues skips months before check-in
+        // generateMonthlyRentDues still skips months before check-in
         assertEquals(0, repo.generateMonthlyRentDues("2026-09"))
     }
 
@@ -276,7 +280,7 @@ class BillingRulesAndLateFeeTest {
                 securityDeposit = 15000,
                 checkInDateMillis = earlyCheckIn
             ),
-            autoCreateRentForMonth = "2026-11"
+            currentMonthKey = "2026-11"
         )
         val tLateId = repo.saveTenant(
             TenantEntity(
@@ -288,7 +292,7 @@ class BillingRulesAndLateFeeTest {
                 securityDeposit = 15000,
                 checkInDateMillis = lateCheckIn
             ),
-            autoCreateRentForMonth = null
+            currentMonthKey = "2026-11"
         )
 
         // On Nov 12: early resident is 7 days overdue (5 chargeable days = ₹500 fee);

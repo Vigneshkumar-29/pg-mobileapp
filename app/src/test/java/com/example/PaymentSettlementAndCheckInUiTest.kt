@@ -17,6 +17,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.PgDatabase
 import com.example.data.model.MoveOutNoticeEntity
 import com.example.data.model.MoveOutStatus
+import com.example.data.model.PAYMENT_MODE_DEPOSIT_DEDUCTION
 import com.example.data.model.PAYMENT_MODE_REVERSAL
 import com.example.data.model.PaymentEntity
 import com.example.data.model.PaymentMode
@@ -79,6 +80,15 @@ class PaymentSettlementAndCheckInUiTest {
             paidAtMillis = 1_759_950_000_000L,
             referenceNote = "Reversal of #10"
         )
+        val depositDeductionRow = PaymentEntity(
+            id = 13L,
+            rentRecordId = 1L,
+            tenantId = 1L,
+            amount = 1000,
+            paymentMode = PAYMENT_MODE_DEPOSIT_DEDUCTION,
+            paidAtMillis = 1_760_050_000_000L,
+            referenceNote = "Deposit adjustment"
+        )
 
         composeRule.setContent {
             MaterialTheme {
@@ -90,7 +100,7 @@ class PaymentSettlementAndCheckInUiTest {
                     initialModeLabel = PaymentMode.UPI.label,
                     initialNote = "Old note",
                     currencySymbol = "₹",
-                    existingPayments = listOf(reversedOriginal, reversalRow, activePayment),
+                    existingPayments = listOf(reversedOriginal, reversalRow, activePayment, depositDeductionRow),
                     onReversePayment = { reversedPayment = it },
                     onDismiss = {},
                     onConfirm = { amount, mode, _ ->
@@ -106,11 +116,20 @@ class PaymentSettlementAndCheckInUiTest {
         composeRule.onNodeWithTag("payment_amount_input").assertTextContains("6000")
         composeRule.onNodeWithText("Add Payment").assertIsDisplayed()
 
-        // Active payment shows Reverse button; already-reversed row shows "Reversed" label
+        // Active payment shows Reverse button; already-reversed shows "Reversed"; Deposit Deduction shows "Locked" and no Reverse button
         composeRule.onNodeWithTag("reverse_payment_button_11").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals(11L, reversedPayment?.id)
-        composeRule.onNodeWithText("Reversed").assertIsDisplayed()
+        composeRule.onNodeWithText("Reversed").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Locked").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("reverse_payment_button_13").assertDoesNotExist()
+
+        // Entering an amount larger than balance (7000 > 6000) shows error and disables Add Payment
+        composeRule.onNodeWithTag("payment_amount_input").performScrollTo().performTextClearance()
+        composeRule.onNodeWithTag("payment_amount_input").performTextInput("7000")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("payment_amount_error_text", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_payment_button").assertIsNotEnabled()
 
         // Enter a partial NEW payment of 2500 and confirm
         composeRule.onNodeWithTag("payment_amount_input").performScrollTo().performTextClearance()
@@ -238,7 +257,7 @@ class PaymentSettlementAndCheckInUiTest {
             }.timeInMillis
             val tenantId = repo.saveTenant(
                 savedTenant.copy(id = 0L, roomId = savedRoomId, checkInDateMillis = checkInNov16),
-                autoCreateRentForMonth = "2026-11"
+                currentMonthKey = "2026-11"
             )
             val bill = db.pgDao().getRentRecordsForMonthOnce("2026-11").single { it.tenantId == tenantId }
             assertEquals(5000, bill.baseRent)

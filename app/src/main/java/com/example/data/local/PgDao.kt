@@ -168,6 +168,13 @@ interface PgDao {
     ): RentRecordEntity? {
         val current = getRentRecordById(recordId) ?: return null
         if (amount > 0) {
+            val currentPaid = getTotalPaidForRentRecord(current.id)
+            val balanceDue = (current.amountDue - currentPaid).coerceAtLeast(0)
+            if (amount > balanceDue) {
+                throw IllegalArgumentException(
+                    "Payment amount cannot exceed the balance due ($balanceDue)."
+                )
+            }
             insertPayment(
                 PaymentEntity(
                     rentRecordId = current.id,
@@ -190,7 +197,6 @@ interface PgDao {
             status = newStatus.name,
             paymentMode = if (totalPaid > 0) paymentMode else "",
             paidDateMillis = if (totalPaid > 0) paidAtMillis else null,
-            note = referenceNote.trim(),
             submittedAmount = if (clearSubmitted) 0 else current.submittedAmount,
             submittedMode = if (clearSubmitted) "" else current.submittedMode,
             submittedRef = if (clearSubmitted) "" else current.submittedRef,
@@ -233,6 +239,9 @@ interface PgDao {
             ?: throw IllegalArgumentException("Payment record not found.")
         if (original.paymentMode == PAYMENT_MODE_REVERSAL || original.amount <= 0) {
             throw IllegalStateException("Reversal entries cannot be reversed.")
+        }
+        if (original.paymentMode == PAYMENT_MODE_DEPOSIT_DEDUCTION) {
+            throw IllegalStateException("Deposit deduction payments cannot be reversed.")
         }
         val existingForBill = getPaymentsForRentRecordOnce(original.rentRecordId)
         val alreadyReversed = existingForBill.any { parseReversedPaymentId(it) == original.id }

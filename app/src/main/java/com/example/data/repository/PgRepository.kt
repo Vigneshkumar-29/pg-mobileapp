@@ -255,24 +255,22 @@ class PgRepository(
 
     suspend fun saveTenant(
         tenant: TenantEntity,
-        autoCreateRentForMonth: String? = null
+        autoCreateRentForMonth: String? = null,
+        currentMonthKey: String = com.example.ui.util.BillingMonthUtil.currentMonthKey()
     ): Long {
         return if (tenant.id == 0L) {
             val newId = dao.insertTenant(tenant)
             if (tenant.isActive) {
                 val createdTenant = tenant.copy(id = newId)
                 val checkInMonth = com.example.ui.util.BillingMonthUtil.monthKeyFromMillis(tenant.checkInDateMillis)
-                // Always bill the tenant's check-in month (pro-rated from the check-in date)
-                val monthsToEnsure = buildSet {
-                    add(checkInMonth)
-                    if (!autoCreateRentForMonth.isNullOrBlank() && autoCreateRentForMonth > checkInMonth) {
-                        add(autoCreateRentForMonth)
-                    }
-                }
-                for (month in monthsToEnsure) {
-                    val existing = dao.getRentRecordsForMonthOnce(month)
+                // Bill only the real current month:
+                // - Check-in in an earlier month -> full rent for currentMonthKey
+                // - Check-in in current month -> pro-rated rent for currentMonthKey
+                // - Check-in in a future month -> do not create a bill yet
+                if (checkInMonth <= currentMonthKey) {
+                    val existing = dao.getRentRecordsForMonthOnce(currentMonthKey)
                     if (existing.none { it.tenantId == newId }) {
-                        dao.insertRentRecord(createBillForTenant(createdTenant, month))
+                        dao.insertRentRecord(createBillForTenant(createdTenant, currentMonthKey))
                     }
                 }
             }
@@ -613,23 +611,17 @@ class PgRepository(
      */
     suspend fun approveCustomerRentPayment(record: RentRecordEntity) {
         val currentPaid = dao.getTotalPaidForRentRecord(record.id)
-        val addedAmount = if (record.submittedAmount > 0) {
-            record.submittedAmount
-        } else {
-            (record.amountDue - currentPaid).coerceAtLeast(0)
-        }
+        val balance = (record.amountDue - currentPaid).coerceAtLeast(0)
+        if (balance <= 0) return
+        val addedAmount = (if (record.submittedAmount > 0) record.submittedAmount else balance)
+            .coerceAtMost(balance)
         val refSuffix = record.submittedRef.ifBlank { "Verified" }
-        val mergedNote = when {
-            record.note.isBlank() || record.note.startsWith("Payment flagged:") -> "Verified · $refSuffix"
-            record.note.contains("Verified ·") -> record.note
-            else -> "${record.note} | Verified · $refSuffix"
-        }
         dao.recordPaymentForRentRecord(
             recordId = record.id,
             amount = addedAmount,
             paymentMode = record.submittedMode.ifBlank { PaymentMode.UPI.label },
             paidAtMillis = System.currentTimeMillis(),
-            referenceNote = mergedNote,
+            referenceNote = "Verified · $refSuffix",
             clearSubmitted = true
         )
     }

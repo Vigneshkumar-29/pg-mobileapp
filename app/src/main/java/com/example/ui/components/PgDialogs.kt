@@ -75,6 +75,7 @@ import com.example.data.model.IdProofType
 import com.example.data.model.IssueCategory
 import com.example.data.model.IssuePriority
 import com.example.data.model.MaintenanceIssueEntity
+import com.example.data.model.PAYMENT_MODE_DEPOSIT_DEDUCTION
 import com.example.data.model.PAYMENT_MODE_REVERSAL
 import com.example.data.model.PaymentEntity
 import com.example.data.model.PaymentMode
@@ -335,13 +336,33 @@ fun TenantFormDialog(
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     val previewRent = monthlyRentText.toIntOrNull() ?: 0
+    val realCurrentMonthKey = remember { BillingMonthUtil.currentMonthKey() }
     val checkInMonthKey = remember(checkInDateMillis) {
         BillingMonthUtil.monthKeyFromMillis(checkInDateMillis)
     }
-    val proratedPreview = remember(initialTenant, previewRent, checkInMonthKey, checkInDateMillis) {
-        if (initialTenant == null && previewRent > 0) {
-            BillingMonthUtil.calculateRentForMonth(previewRent, checkInMonthKey, checkInDateMillis)
-        } else null
+    val billingPreviewText = remember(initialTenant, previewRent, realCurrentMonthKey, checkInMonthKey, checkInDateMillis, currencySymbol) {
+        if (initialTenant != null || previewRent <= 0) {
+            null
+        } else {
+            val currentLabel = BillingMonthUtil.formatMonthLabel(realCurrentMonthKey)
+            when {
+                checkInMonthKey < realCurrentMonthKey -> {
+                    "Current month ($currentLabel): Full rent ${BillingMonthUtil.formatCurrency(previewRent, currencySymbol)} (earlier check-in)"
+                }
+                checkInMonthKey == realCurrentMonthKey -> {
+                    val prorated = BillingMonthUtil.calculateRentForMonth(previewRent, realCurrentMonthKey, checkInDateMillis)
+                    if (prorated.isProrated) {
+                        "Current month ($currentLabel) pro-rated: ${BillingMonthUtil.formatCurrency(prorated.baseRent, currencySymbol)} (${prorated.billableDays}/${prorated.totalDays} days)"
+                    } else {
+                        "Current month ($currentLabel): Full rent ${BillingMonthUtil.formatCurrency(prorated.baseRent, currencySymbol)}"
+                    }
+                }
+                else -> {
+                    val futureLabel = BillingMonthUtil.formatMonthLabel(checkInMonthKey)
+                    "Future check-in ($futureLabel): No bill created yet"
+                }
+            }
+        }
     }
 
     if (showCheckInDatePicker) {
@@ -559,15 +580,9 @@ fun TenantFormDialog(
                                 )
                             }
                         }
-                        if (proratedPreview != null) {
-                            val monthLabel = BillingMonthUtil.formatMonthLabel(checkInMonthKey)
-                            val previewText = if (proratedPreview.isProrated) {
-                                "First month ($monthLabel) pro-rated: ${BillingMonthUtil.formatCurrency(proratedPreview.baseRent, currencySymbol)} (${proratedPreview.billableDays}/${proratedPreview.totalDays} days)"
-                            } else {
-                                "First month ($monthLabel): Full rent ${BillingMonthUtil.formatCurrency(proratedPreview.baseRent, currencySymbol)}"
-                            }
+                        if (billingPreviewText != null) {
                             Text(
-                                text = previewText,
+                                text = billingPreviewText,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.testTag("tenant_prorated_preview_text")
@@ -727,6 +742,7 @@ fun RecordPaymentDialog(
     }
     var note by remember { mutableStateOf("") }
     val parsedAmount = amountText.toIntOrNull() ?: 0
+    val exceedsBalance = parsedAmount > balanceDue
     val reversedPaymentIds = remember(existingPayments) {
         existingPayments.mapNotNull(::parseReversedPaymentId).toSet()
     }
@@ -797,7 +813,22 @@ fun RecordPaymentDialog(
                     value = amountText,
                     onValueChange = { amountText = it.filter { ch -> ch.isDigit() } },
                     label = { Text("New Payment Amount ($currencySymbol)") },
-                    supportingText = { Text("Added as a new payment entry; earlier payments are kept.") },
+                    isError = exceedsBalance,
+                    supportingText = {
+                        if (exceedsBalance) {
+                            Text(
+                                text = if (balanceDue > 0) {
+                                    "Cannot exceed balance due (${BillingMonthUtil.formatCurrency(balanceDue, currencySymbol)})."
+                                } else {
+                                    "This bill is already paid in full."
+                                },
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.testTag("payment_amount_error_text")
+                            )
+                        } else {
+                            Text("Added as a new payment entry; earlier payments are kept.")
+                        }
+                    },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier
@@ -859,6 +890,7 @@ fun RecordPaymentDialog(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         existingPayments.forEach { payment ->
                             val isReversal = payment.paymentMode == PAYMENT_MODE_REVERSAL || payment.amount < 0
+                            val isDepositDeduction = payment.paymentMode == PAYMENT_MODE_DEPOSIT_DEDUCTION
                             val isAlreadyReversed = payment.id in reversedPaymentIds
                             val sign = if (payment.amount >= 0) "+" else "-"
                             Surface(
@@ -888,20 +920,31 @@ fun RecordPaymentDialog(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                    if (!isReversal && !isAlreadyReversed && onReversePayment != null) {
-                                        TextButton(
-                                            onClick = { onReversePayment(payment) },
-                                            modifier = Modifier.testTag("reverse_payment_button_${payment.id}")
-                                        ) {
-                                            Text("Reverse", color = MaterialTheme.colorScheme.error)
+                                    when {
+                                        isDepositDeduction -> {
+                                            Text(
+                                                text = "Locked",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 8.dp)
+                                            )
                                         }
-                                    } else if (isAlreadyReversed) {
-                                        Text(
-                                            text = "Reversed",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(horizontal = 8.dp)
-                                        )
+                                        isAlreadyReversed -> {
+                                            Text(
+                                                text = "Reversed",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 8.dp)
+                                            )
+                                        }
+                                        !isReversal && onReversePayment != null -> {
+                                            TextButton(
+                                                onClick = { onReversePayment(payment) },
+                                                modifier = Modifier.testTag("reverse_payment_button_${payment.id}")
+                                            ) {
+                                                Text("Reverse", color = MaterialTheme.colorScheme.error)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -913,7 +956,7 @@ fun RecordPaymentDialog(
         confirmButton = {
             Button(
                 onClick = { onConfirm(parsedAmount, selectedMode, note) },
-                enabled = parsedAmount > 0,
+                enabled = parsedAmount > 0 && !exceedsBalance,
                 modifier = Modifier.testTag("confirm_payment_button")
             ) {
                 Text("Add Payment")
