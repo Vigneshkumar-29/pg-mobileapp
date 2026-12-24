@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.filled.Bed
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Share
@@ -47,6 +49,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,6 +59,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -69,6 +73,7 @@ import com.example.data.model.MoveOutStatus
 import com.example.data.model.RentRecordEntity
 import com.example.data.model.RentStatus
 import com.example.ui.components.AmberCapPillButton
+import com.example.ui.components.BentoMiniMetricTile
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.FolderTabOption
 import com.example.ui.components.FolderTabbedTray
@@ -142,7 +147,7 @@ fun CustomerStayScreen(
         return
     }
 
-    var selectedStayTab by remember { mutableStateOf(StayDeskTab.ROOM) }
+    var selectedStayTab by rememberSaveable { mutableStateOf(StayDeskTab.ROOM) }
     val currentRent = portal.currentMonthRent
     val isPaid = portal.isCurrentMonthPaid
     val isVerifying = portal.isCurrentMonthVerifying
@@ -155,7 +160,7 @@ fun CustomerStayScreen(
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // 1. Editorial Resident Greeting Header
         item {
@@ -177,7 +182,6 @@ fun CustomerStayScreen(
 
         // 2. Split Dual-Metric Summary Card (Rent Due | Deposit Held)
         item {
-            val isDark = LocalNestPgDarkTheme.current
             SplitMetricCard(
                 emblemIcon = Icons.Filled.Bed,
                 leftLabel = when {
@@ -206,8 +210,41 @@ fun CustomerStayScreen(
                 onRightClick = { selectedStayTab = StayDeskTab.MOVE_OUT },
                 modifier = Modifier.testTag("customer_rent_summary_card")
             )
-            @Suppress("UNUSED_EXPRESSION")
-            isDark
+        }
+
+        // 2b. Bento 2-Column Resident Status Row
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                BentoMiniMetricTile(
+                    eyebrow = "My Room",
+                    value = room?.let { "Room ${it.roomNumber}" } ?: tenant.bedLabel,
+                    caption = "${tenant.bedLabel} · ${room?.sharingLabel ?: "Active stay"}",
+                    darkStyle = true,
+                    accentColor = EditorialHoney,
+                    icon = Icons.Filled.Bed,
+                    onClick = { selectedStayTab = StayDeskTab.ROOM },
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 104.dp)
+                        .testTag("customer_stay_bento_room")
+                )
+                BentoMiniMetricTile(
+                    eyebrow = "Open Issues",
+                    value = "${portal.openComplaintsCount}",
+                    caption = if (portal.openComplaintsCount == 0) "All resolved" else "Tap to raise update",
+                    darkStyle = false,
+                    accentColor = if (portal.openComplaintsCount > 0) EditorialHoneyDeep else MaterialTheme.colorScheme.primary,
+                    icon = if (portal.openComplaintsCount > 0) Icons.Filled.Build else Icons.Filled.CheckCircle,
+                    onClick = onRaiseComplaint,
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 104.dp)
+                        .testTag("customer_stay_bento_issues")
+                )
+            }
         }
 
         // 3. Signature Dual Ink-Black + Amber-Cap Pill CTAs
@@ -259,12 +296,12 @@ fun CustomerStayScreen(
                 val flagged = !isVerifying && currentRent.note.startsWith("Payment flagged:")
                 NestPgCard(
                     containerColor = if (flagged) {
-                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
+                        MaterialTheme.colorScheme.errorContainer
                     } else {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                        MaterialTheme.colorScheme.primaryContainer
                     },
                     borderColor = if (flagged) {
-                        MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
+                        MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
                     } else {
                         MaterialTheme.colorScheme.outlineVariant
                     },
@@ -280,7 +317,7 @@ fun CustomerStayScreen(
                         Icon(
                             imageVector = if (flagged) Icons.Filled.WarningAmber else Icons.Filled.HourglassTop,
                             contentDescription = null,
-                            tint = if (flagged) MaterialTheme.colorScheme.onErrorContainer else EditorialInk,
+                            tint = if (flagged) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
@@ -290,7 +327,7 @@ fun CustomerStayScreen(
                                 "Submitted via ${currentRent.submittedMode.ifBlank { "UPI" }} · UTR: ${currentRent.submittedRef}. Waiting for owner check."
                             },
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (flagged) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface
+                            color = if (flagged) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer
                         )
                     }
                 }
@@ -723,8 +760,8 @@ fun CustomerRentScreen(
         if (hasUnbilledCurrentMonth && tenant != null) {
             item {
                 NestPgCard(
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.48f),
-                    borderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.30f),
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    borderColor = MaterialTheme.colorScheme.outlineVariant,
                     accentColor = MaterialTheme.colorScheme.secondary,
                     cornerRadius = 20.dp
                 ) {
@@ -872,7 +909,9 @@ private fun CustomerRentReceiptCard(
 
             // Fintech receipt row: paid breakdown left, prominent status amount right
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics(mergeDescendants = true) {},
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Bottom
             ) {
@@ -978,7 +1017,7 @@ private fun CustomerRentReceiptCard(
 
             if (status == RentStatus.VERIFYING) {
                 Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                    color = MaterialTheme.colorScheme.primaryContainer,
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -1008,7 +1047,7 @@ private fun CustomerRentReceiptCard(
             if (record.note.isNotBlank()) {
                 if (record.note.startsWith("Payment flagged:") && status != RentStatus.PAID) {
                     Surface(
-                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                        color = MaterialTheme.colorScheme.errorContainer,
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -1039,7 +1078,7 @@ fun CustomerComplaintsScreen(
 ) {
     val portal = uiState.customerPortal
     val issues = portal.myIssues
-    var selectedTab by remember { mutableStateOf(CustomerIssueTab.ALL) }
+    var selectedTab by rememberSaveable { mutableStateOf(CustomerIssueTab.ALL) }
     val activeIssues = issues.filter { IssueStatus.fromName(it.status) != IssueStatus.RESOLVED }
     val resolvedIssues = issues.filter { IssueStatus.fromName(it.status) == IssueStatus.RESOLVED }
     val visibleIssues = when (selectedTab) {

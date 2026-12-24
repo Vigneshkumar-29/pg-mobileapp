@@ -41,9 +41,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,7 +79,7 @@ import com.example.ui.components.RoomDetailSheet
 import com.example.ui.components.RoomFormDialog
 import com.example.ui.components.SettleMoveOutDialog
 import com.example.ui.components.TenantDetailSheet
-import com.example.ui.components.TenantFormDialog
+import com.example.ui.components.TenantFormScreen
 import com.example.ui.screens.IssuesScreen
 import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.OverviewScreen
@@ -187,33 +189,49 @@ private fun OwnerPortalShell(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var currentDestination by remember { mutableStateOf(NestPgDestination.OVERVIEW) }
+    var currentDestination by rememberSaveable { mutableStateOf(NestPgDestination.OVERVIEW) }
 
-    // Dialog & Sheet states
-    var showPropertySettings by remember { mutableStateOf(false) }
+    // Dialog & Sheet states (saveable primitives/IDs survive rotation)
+    var showPropertySettings by rememberSaveable { mutableStateOf(false) }
     var pendingRestoreBundle by remember { mutableStateOf<PgBackupBundle?>(null) }
-    var showRoomDialog by remember { mutableStateOf(false) }
-    var editingRoom by remember { mutableStateOf<RoomEntity?>(null) }
+    var showRoomDialog by rememberSaveable { mutableStateOf(false) }
+    var editingRoomId by rememberSaveable { mutableLongStateOf(-1L) }
 
-    var showTenantDialog by remember { mutableStateOf(false) }
-    var preselectedRoomIdForTenant by remember { mutableStateOf<Long?>(null) }
-    var editingTenant by remember { mutableStateOf<TenantEntity?>(null) }
+    var showTenantDialog by rememberSaveable { mutableStateOf(false) }
+    var preselectedRoomIdForTenant by rememberSaveable { mutableLongStateOf(-1L) }
+    var editingTenantId by rememberSaveable { mutableLongStateOf(-1L) }
 
-    var showIssueDialog by remember { mutableStateOf(false) }
+    var showIssueDialog by rememberSaveable { mutableStateOf(false) }
 
-    var selectedRoomIdForSheet by remember { mutableStateOf<Long?>(null) }
-    var selectedTenantIdForSheet by remember { mutableStateOf<Long?>(null) }
-    var paymentDialogRecord by remember { mutableStateOf<RentRecordWithDetails?>(null) }
-    var editingBillRecord by remember { mutableStateOf<RentRecordWithDetails?>(null) }
-    var rejectingPaymentRecord by remember { mutableStateOf<RentRecordWithDetails?>(null) }
-    var settlingMoveOutNotice by remember { mutableStateOf<MoveOutNoticeEntity?>(null) }
-    var quickPaymentTenant by remember { mutableStateOf<TenantEntity?>(null) }
+    var selectedRoomIdForSheet by rememberSaveable { mutableLongStateOf(-1L) }
+    var selectedTenantIdForSheet by rememberSaveable { mutableLongStateOf(-1L) }
+    var paymentDialogRecordId by rememberSaveable { mutableLongStateOf(-1L) }
+    var editingBillRecordId by rememberSaveable { mutableLongStateOf(-1L) }
+    var rejectingPaymentRecordId by rememberSaveable { mutableLongStateOf(-1L) }
+    var settlingMoveOutNoticeId by rememberSaveable { mutableLongStateOf(-1L) }
+    var quickPaymentTenantId by rememberSaveable { mutableLongStateOf(-1L) }
 
     // Destructive-action confirmations
-    var confirmDeleteRoom by remember { mutableStateOf<RoomWithOccupancy?>(null) }
-    var confirmDeleteTenant by remember { mutableStateOf<TenantWithDetails?>(null) }
-    var confirmVacateTenant by remember { mutableStateOf<TenantWithDetails?>(null) }
-    var confirmDeleteIssue by remember { mutableStateOf<MaintenanceIssueEntity?>(null) }
+    var confirmDeleteRoomId by rememberSaveable { mutableLongStateOf(-1L) }
+    var confirmDeleteTenantId by rememberSaveable { mutableLongStateOf(-1L) }
+    var confirmVacateTenantId by rememberSaveable { mutableLongStateOf(-1L) }
+    var confirmDeleteIssueId by rememberSaveable { mutableLongStateOf(-1L) }
+    var confirmReversePaymentId by rememberSaveable { mutableLongStateOf(-1L) }
+
+    // Resolve live entities from uiState
+    val detailRentRecords = uiState.monthRentRecords + uiState.overdueRentRecords + uiState.pendingVerificationRecords
+    val editingRoom = uiState.rooms.firstOrNull { it.room.id == editingRoomId }?.room
+    val editingTenant = uiState.tenants.firstOrNull { it.tenant.id == editingTenantId }?.tenant
+    val paymentDialogRecord = detailRentRecords.firstOrNull { it.record.id == paymentDialogRecordId }
+    val editingBillRecord = detailRentRecords.firstOrNull { it.record.id == editingBillRecordId }
+    val rejectingPaymentRecord = detailRentRecords.firstOrNull { it.record.id == rejectingPaymentRecordId }
+    val settlingMoveOutNotice = uiState.moveOutNotices.firstOrNull { it.id == settlingMoveOutNoticeId }
+    val quickPaymentTenant = uiState.tenants.firstOrNull { it.tenant.id == quickPaymentTenantId }?.tenant
+    val confirmDeleteRoom = uiState.rooms.firstOrNull { it.room.id == confirmDeleteRoomId }
+    val confirmDeleteTenant = uiState.tenants.firstOrNull { it.tenant.id == confirmDeleteTenantId }
+    val confirmVacateTenant = uiState.tenants.firstOrNull { it.tenant.id == confirmVacateTenantId }
+    val confirmDeleteIssue = uiState.issues.firstOrNull { it.id == confirmDeleteIssueId }
+    val confirmReversePayment = uiState.payments.firstOrNull { it.id == confirmReversePaymentId }
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -269,10 +287,11 @@ private fun OwnerPortalShell(
     }
 
     // Return to Overview when pressing Back on any secondary tab
-    BackHandler(enabled = !showPropertySettings && currentDestination != NestPgDestination.OVERVIEW) {
+    BackHandler(enabled = !showPropertySettings && !showTenantDialog && currentDestination != NestPgDestination.OVERVIEW) {
         currentDestination = NestPgDestination.OVERVIEW
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     if (showPropertySettings) {
         OwnerProfileSettingsScreen(
             profile = uiState.profile,
@@ -322,7 +341,7 @@ private fun OwnerPortalShell(
                     NestPgDestination.ROOMS -> {
                         ExtendedFloatingActionButton(
                             onClick = {
-                                editingRoom = null
+                                editingRoomId = -1L
                                 showRoomDialog = true
                             },
                             icon = { Icon(Icons.Filled.Add, contentDescription = null) },
@@ -337,8 +356,8 @@ private fun OwnerPortalShell(
                     NestPgDestination.TENANTS -> {
                         ExtendedFloatingActionButton(
                             onClick = {
-                                editingTenant = null
-                                preselectedRoomIdForTenant = null
+                                editingTenantId = -1L
+                                preselectedRoomIdForTenant = -1L
                                 showTenantDialog = true
                             },
                             icon = { Icon(Icons.Filled.Add, contentDescription = null) },
@@ -439,12 +458,12 @@ private fun OwnerPortalShell(
                                 onOpenSettings = { showPropertySettings = true },
                                 onSignOut = { viewModel.logout() },
                                 onAddRoom = {
-                                    editingRoom = null
+                                    editingRoomId = -1L
                                     showRoomDialog = true
                                 },
                                 onCheckInTenant = {
-                                    editingTenant = null
-                                    preselectedRoomIdForTenant = null
+                                    editingTenantId = -1L
+                                    preselectedRoomIdForTenant = -1L
                                     showTenantDialog = true
                                 },
                                 onGenerateRent = { viewModel.generateMonthlyRentDues() },
@@ -457,10 +476,10 @@ private fun OwnerPortalShell(
                                     currentDestination = NestPgDestination.RENT
                                 },
                                 onOpenIssuesTab = { currentDestination = NestPgDestination.ISSUES },
-                                onCollectRent = { paymentDialogRecord = it },
+                                onCollectRent = { paymentDialogRecordId = it.record.id },
                                 onApprovePayment = { viewModel.approveCustomerRentPayment(it.record) },
-                                onRejectPayment = { rejectingPaymentRecord = it },
-                                onReviewMoveOutNotice = { settlingMoveOutNotice = it },
+                                onRejectPayment = { rejectingPaymentRecordId = it.record.id },
+                                onReviewMoveOutNotice = { settlingMoveOutNoticeId = it.id },
                                 onAdvanceIssue = { issue, next -> viewModel.updateIssueStatus(issue, next) },
                                 modifier = contentModifier
                             )
@@ -469,15 +488,16 @@ private fun OwnerPortalShell(
                         NestPgDestination.ROOMS -> {
                             RoomsScreen(
                                 uiState = uiState,
+                                onSearchChange = { viewModel.setRoomSearch(it) },
                                 onSelectFloor = { viewModel.setFloorFilter(it) },
                                 onToggleVacantOnly = { viewModel.toggleVacantOnly() },
                                 onAddRoom = {
-                                    editingRoom = null
+                                    editingRoomId = -1L
                                     showRoomDialog = true
                                 },
                                 onSelectRoom = { selectedRoomIdForSheet = it.room.id },
                                 onQuickCheckIn = { roomId ->
-                                    editingTenant = null
+                                    editingTenantId = -1L
                                     preselectedRoomIdForTenant = roomId
                                     showTenantDialog = true
                                 },
@@ -491,8 +511,8 @@ private fun OwnerPortalShell(
                                 onSearchChange = { viewModel.setTenantSearch(it) },
                                 onToggleVacated = { viewModel.setShowVacatedTenants(it) },
                                 onCheckInTenant = {
-                                    editingTenant = null
-                                    preselectedRoomIdForTenant = null
+                                    editingTenantId = -1L
+                                    preselectedRoomIdForTenant = -1L
                                     showTenantDialog = true
                                 },
                                 onSelectTenant = { selectedTenantIdForSheet = it.tenant.id },
@@ -503,15 +523,16 @@ private fun OwnerPortalShell(
                         NestPgDestination.RENT -> {
                             RentScreen(
                                 uiState = uiState,
+                                onSearchChange = { viewModel.setRentSearch(it) },
                                 onPreviousMonth = { viewModel.shiftBillingMonth(-1) },
                                 onNextMonth = { viewModel.shiftBillingMonth(1) },
                                 onGenerateDues = { viewModel.generateMonthlyRentDues() },
                                 onSelectFilter = { viewModel.setRentFilter(it) },
-                                onRecordPayment = { paymentDialogRecord = it },
+                                onRecordPayment = { paymentDialogRecordId = it.record.id },
                                 onQuickMarkPaid = { viewModel.markRentPaidInFull(it.record) },
                                 onApprovePayment = { viewModel.approveCustomerRentPayment(it.record) },
-                                onRejectPayment = { rejectingPaymentRecord = it },
-                                onEditBillCharges = { editingBillRecord = it },
+                                onRejectPayment = { rejectingPaymentRecordId = it.record.id },
+                                onEditBillCharges = { editingBillRecordId = it.record.id },
                                 onApplyLateFees = { viewModel.applyLateFeesForSelectedMonth() },
                                 onWaiveLateFee = { viewModel.waiveLateFee(it.record) },
                                 modifier = contentModifier
@@ -524,7 +545,7 @@ private fun OwnerPortalShell(
                                 onSelectFilter = { viewModel.setIssueFilter(it) },
                                 onAddIssue = { showIssueDialog = true },
                                 onUpdateStatus = { issue, next -> viewModel.updateIssueStatus(issue, next) },
-                                onDeleteIssue = { confirmDeleteIssue = it },
+                                onDeleteIssue = { confirmDeleteIssueId = it.id },
                                 modifier = contentModifier
                             )
                         }
@@ -564,30 +585,52 @@ private fun OwnerPortalShell(
     }
     }
 
+    // Full-screen Add/Edit Tenant Form overlay (covers floating nav bar)
+    if (showTenantDialog) {
+        TenantFormScreen(
+            rooms = uiState.rooms,
+            preselectedRoomId = preselectedRoomIdForTenant.takeIf { it > 0L },
+            initialTenant = editingTenant,
+            currencySymbol = uiState.profile.currencySymbol,
+            onDismiss = {
+                showTenantDialog = false
+                editingTenantId = -1L
+                preselectedRoomIdForTenant = -1L
+            },
+            onSave = {
+                showTenantDialog = false
+                editingTenantId = -1L
+                preselectedRoomIdForTenant = -1L
+                viewModel.saveTenant(it)
+            }
+        )
+    }
+    }
+
     // Room Detail Sheet
     val activeRoomForSheet = uiState.rooms.firstOrNull { it.room.id == selectedRoomIdForSheet }
     if (activeRoomForSheet != null) {
         RoomDetailSheet(
             roomWithOccupancy = activeRoomForSheet,
             currencySymbol = uiState.profile.currencySymbol,
-            onDismiss = { selectedRoomIdForSheet = null },
+            onDismiss = { selectedRoomIdForSheet = -1L },
             onEditRoom = {
-                selectedRoomIdForSheet = null
-                editingRoom = activeRoomForSheet.room
+                selectedRoomIdForSheet = -1L
+                editingRoomId = activeRoomForSheet.room.id
                 showRoomDialog = true
             },
             onDeleteRoom = {
-                selectedRoomIdForSheet = null
-                confirmDeleteRoom = activeRoomForSheet
+                selectedRoomIdForSheet = -1L
+                confirmDeleteRoomId = activeRoomForSheet.room.id
             },
             onCheckInToRoom = {
-                selectedRoomIdForSheet = null
-                editingTenant = null
+                selectedRoomIdForSheet = -1L
+                editingTenantId = -1L
                 preselectedRoomIdForTenant = activeRoomForSheet.room.id
                 showTenantDialog = true
             },
             onSelectTenant = { tenant ->
-                selectedRoomIdForSheet = null
+                selectedRoomIdForSheet = -1L
                 selectedTenantIdForSheet = tenant.id
             }
         )
@@ -604,29 +647,29 @@ private fun OwnerPortalShell(
             tenantDetails = activeTenantForSheet,
             rentHistory = tenantRentHistory,
             currencySymbol = uiState.profile.currencySymbol,
-            onDismiss = { selectedTenantIdForSheet = null },
+            onDismiss = { selectedTenantIdForSheet = -1L },
             onRecordRent = {
-                selectedTenantIdForSheet = null
+                selectedTenantIdForSheet = -1L
                 val monthRecord = uiState.monthRentRecords.firstOrNull { it.record.tenantId == activeTenantForSheet.tenant.id }
                 if (monthRecord != null) {
-                    paymentDialogRecord = monthRecord
+                    paymentDialogRecordId = monthRecord.record.id
                 } else {
-                    quickPaymentTenant = activeTenantForSheet.tenant
+                    quickPaymentTenantId = activeTenantForSheet.tenant.id
                 }
             },
             onEditTenant = {
-                selectedTenantIdForSheet = null
-                editingTenant = activeTenantForSheet.tenant
+                selectedTenantIdForSheet = -1L
+                editingTenantId = activeTenantForSheet.tenant.id
                 preselectedRoomIdForTenant = activeTenantForSheet.tenant.roomId
                 showTenantDialog = true
             },
             onVacateTenant = {
-                selectedTenantIdForSheet = null
-                confirmVacateTenant = activeTenantForSheet
+                selectedTenantIdForSheet = -1L
+                confirmVacateTenantId = activeTenantForSheet.tenant.id
             },
             onDeleteTenant = {
-                selectedTenantIdForSheet = null
-                confirmDeleteTenant = activeTenantForSheet
+                selectedTenantIdForSheet = -1L
+                confirmDeleteTenantId = activeTenantForSheet.tenant.id
             }
         )
     }
@@ -650,32 +693,12 @@ private fun OwnerPortalShell(
             currencySymbol = uiState.profile.currencySymbol,
             onDismiss = {
                 showRoomDialog = false
-                editingRoom = null
+                editingRoomId = -1L
             },
             onSave = {
                 showRoomDialog = false
-                editingRoom = null
+                editingRoomId = -1L
                 viewModel.saveRoom(it)
-            }
-        )
-    }
-
-    if (showTenantDialog) {
-        TenantFormDialog(
-            rooms = uiState.rooms,
-            preselectedRoomId = preselectedRoomIdForTenant,
-            initialTenant = editingTenant,
-            currencySymbol = uiState.profile.currencySymbol,
-            onDismiss = {
-                showTenantDialog = false
-                editingTenant = null
-                preselectedRoomIdForTenant = null
-            },
-            onSave = {
-                showTenantDialog = false
-                editingTenant = null
-                preselectedRoomIdForTenant = null
-                viewModel.saveTenant(it)
             }
         )
     }
@@ -691,8 +714,6 @@ private fun OwnerPortalShell(
         )
     }
 
-    var confirmReversePayment by remember { mutableStateOf<com.example.data.model.PaymentEntity?>(null) }
-
     paymentDialogRecord?.let { selectedDetails ->
         val liveRecord = uiState.allRentRecords.firstOrNull { it.id == selectedDetails.record.id } ?: selectedDetails.record
         val billPayments = uiState.payments
@@ -707,11 +728,11 @@ private fun OwnerPortalShell(
             initialNote = liveRecord.note,
             currencySymbol = uiState.profile.currencySymbol,
             existingPayments = billPayments,
-            onReversePayment = { payment -> confirmReversePayment = payment },
-            onDismiss = { paymentDialogRecord = null },
+            onReversePayment = { payment -> confirmReversePaymentId = payment.id },
+            onDismiss = { paymentDialogRecordId = -1L },
             onConfirm = { amount, mode, note ->
                 viewModel.recordRentPayment(liveRecord, amount, mode, note)
-                paymentDialogRecord = null
+                paymentDialogRecordId = -1L
             }
         )
     }
@@ -741,11 +762,11 @@ private fun OwnerPortalShell(
             initialNote = existingBill?.note.orEmpty(),
             currencySymbol = uiState.profile.currencySymbol,
             existingPayments = billPayments,
-            onReversePayment = if (existingBill != null) ({ payment -> confirmReversePayment = payment }) else null,
-            onDismiss = { quickPaymentTenant = null },
+            onReversePayment = if (existingBill != null) ({ payment -> confirmReversePaymentId = payment.id }) else null,
+            onDismiss = { quickPaymentTenantId = -1L },
             onConfirm = { amount, mode, note ->
                 viewModel.recordQuickTenantRent(tenant, amount, mode, note)
-                quickPaymentTenant = null
+                quickPaymentTenantId = -1L
             }
         )
     }
@@ -757,10 +778,10 @@ private fun OwnerPortalShell(
             confirmLabel = "Reverse Payment",
             isDestructive = true,
             confirmTestTag = "confirm_reverse_payment_button",
-            onDismiss = { confirmReversePayment = null },
+            onDismiss = { confirmReversePaymentId = -1L },
             onConfirm = {
                 viewModel.reversePayment(payment.id)
-                confirmReversePayment = null
+                confirmReversePaymentId = -1L
             }
         )
     }
@@ -769,10 +790,10 @@ private fun OwnerPortalShell(
         EditRentBillDialog(
             recordDetails = recordDetails,
             currencySymbol = uiState.profile.currencySymbol,
-            onDismiss = { editingBillRecord = null },
+            onDismiss = { editingBillRecordId = -1L },
             onSave = { baseRent, elec, adj, note ->
                 viewModel.updateRentBillBreakdown(recordDetails.record, baseRent, elec, adj, note)
-                editingBillRecord = null
+                editingBillRecordId = -1L
             }
         )
     }
@@ -780,10 +801,10 @@ private fun OwnerPortalShell(
     rejectingPaymentRecord?.let { recordDetails ->
         RejectPaymentDialog(
             recordDetails = recordDetails,
-            onDismiss = { rejectingPaymentRecord = null },
+            onDismiss = { rejectingPaymentRecordId = -1L },
             onConfirmReject = { reason ->
                 viewModel.rejectCustomerRentPayment(recordDetails.record, reason)
-                rejectingPaymentRecord = null
+                rejectingPaymentRecordId = -1L
             }
         )
     }
@@ -796,14 +817,14 @@ private fun OwnerPortalShell(
             notice = notice,
             currentPendingRent = currentPending,
             currencySymbol = uiState.profile.currencySymbol,
-            onDismiss = { settlingMoveOutNotice = null },
+            onDismiss = { settlingMoveOutNoticeId = -1L },
             onApproveOnly = {
                 viewModel.approveMoveOutNotice(notice)
-                settlingMoveOutNotice = null
+                settlingMoveOutNoticeId = -1L
             },
             onSettleAndVacate = { pendingDeducted, otherDeducted, note ->
                 viewModel.settleMoveOutAndVacate(notice, pendingDeducted, otherDeducted, note)
-                settlingMoveOutNotice = null
+                settlingMoveOutNoticeId = -1L
             }
         )
     }
@@ -815,10 +836,10 @@ private fun OwnerPortalShell(
             confirmLabel = "Delete Room",
             isDestructive = true,
             confirmTestTag = "confirm_delete_room_button",
-            onDismiss = { confirmDeleteRoom = null },
+            onDismiss = { confirmDeleteRoomId = -1L },
             onConfirm = {
                 viewModel.deleteRoom(roomWithOcc)
-                confirmDeleteRoom = null
+                confirmDeleteRoomId = -1L
             }
         )
     }
@@ -830,10 +851,10 @@ private fun OwnerPortalShell(
             confirmLabel = "Mark Vacated",
             isDestructive = true,
             confirmTestTag = "confirm_vacate_tenant_button",
-            onDismiss = { confirmVacateTenant = null },
+            onDismiss = { confirmVacateTenantId = -1L },
             onConfirm = {
                 viewModel.vacateTenant(details.tenant)
-                confirmVacateTenant = null
+                confirmVacateTenantId = -1L
             }
         )
     }
@@ -845,10 +866,10 @@ private fun OwnerPortalShell(
             confirmLabel = "Delete Resident",
             isDestructive = true,
             confirmTestTag = "confirm_delete_tenant_button",
-            onDismiss = { confirmDeleteTenant = null },
+            onDismiss = { confirmDeleteTenantId = -1L },
             onConfirm = {
                 viewModel.deleteTenant(details.tenant)
-                confirmDeleteTenant = null
+                confirmDeleteTenantId = -1L
             }
         )
     }
@@ -860,10 +881,10 @@ private fun OwnerPortalShell(
             confirmLabel = "Delete Issue",
             isDestructive = true,
             confirmTestTag = "confirm_delete_issue_button",
-            onDismiss = { confirmDeleteIssue = null },
+            onDismiss = { confirmDeleteIssueId = -1L },
             onConfirm = {
                 viewModel.deleteIssue(issue)
-                confirmDeleteIssue = null
+                confirmDeleteIssueId = -1L
             }
         )
     }

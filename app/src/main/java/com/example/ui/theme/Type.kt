@@ -93,7 +93,7 @@ val NestPgTypography = Typography(
         fontFamily = PlusJakartaSansFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
-        lineHeight = 16.sp,
+        lineHeight = 17.sp,
         letterSpacing = 0.2.sp
     ),
     labelLarge = TextStyle(
@@ -108,14 +108,14 @@ val NestPgTypography = Typography(
         fontWeight = FontWeight.Medium,
         fontSize = 12.sp,
         lineHeight = 16.sp,
-        letterSpacing = 0.4.sp
+        letterSpacing = 0.3.sp
     ),
     labelSmall = TextStyle(
         fontFamily = DmMonoFontFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
         lineHeight = 15.sp,
-        letterSpacing = 0.35.sp,
+        letterSpacing = 0.3.sp,
         fontFeatureSettings = "tnum"
     )
 )

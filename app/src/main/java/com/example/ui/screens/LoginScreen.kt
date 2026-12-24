@@ -51,7 +51,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,10 +92,10 @@ fun OwnerPinSetupScreen(
     onLoginDemoCustomer: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var newPin by remember { mutableStateOf("") }
-    var confirmPin by remember { mutableStateOf("") }
-    var pinVisible by remember { mutableStateOf(false) }
-    var localError by remember { mutableStateOf<String?>(null) }
+    var newPin by rememberSaveable { mutableStateOf("") }
+    var confirmPin by rememberSaveable { mutableStateOf("") }
+    var pinVisible by rememberSaveable { mutableStateOf(false) }
+    var localError by rememberSaveable { mutableStateOf<String?>(null) }
 
     val activeError = localError ?: authError
     val transformation = if (pinVisible) VisualTransformation.None else PasswordVisualTransformation()
@@ -127,7 +127,7 @@ fun OwnerPinSetupScreen(
                 .widthIn(max = 520.dp)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Box(
                 modifier = Modifier
@@ -321,10 +321,10 @@ fun LoginScreen(
     onLoginDemoCustomer: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var selectedTab by remember { mutableStateOf(LoginTab.OWNER) }
-    var ownerPin by remember { mutableStateOf("") }
-    var pinVisible by remember { mutableStateOf(false) }
-    var customerPhone by remember { mutableStateOf("") }
+    var selectedTab by rememberSaveable { mutableStateOf(LoginTab.OWNER) }
+    var ownerPin by rememberSaveable { mutableStateOf("") }
+    var pinVisible by rememberSaveable { mutableStateOf(false) }
+    var customerPhone by rememberSaveable { mutableStateOf("") }
 
     Box(
         modifier = modifier
@@ -340,7 +340,7 @@ fun LoginScreen(
                 .widthIn(max = 520.dp)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // Architectural Hero Header
             Box(
@@ -745,8 +745,7 @@ private fun RoleUseCasesCard(
             Text(
                 text = title.uppercase(),
                 fontFamily = DmMonoFontFamily,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             items.forEach { line ->

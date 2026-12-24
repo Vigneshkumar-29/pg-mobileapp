@@ -50,6 +50,7 @@ data class DemoSessionHandle(
 
 enum class RentFilter(val label: String) {
     ALL("All"),
+    UNPAID("Unpaid"),
     OVERDUE("Overdue"),
     VERIFYING("Verifying"),
     PENDING("Pending"),
@@ -75,6 +76,7 @@ data class PgUiState(
     val availableFloors: List<Int> = emptyList(),
     val selectedFloor: Int? = null,
     val vacantOnly: Boolean = false,
+    val roomSearchQuery: String = "",
     val tenants: List<TenantWithDetails> = emptyList(),
     val filteredTenants: List<TenantWithDetails> = emptyList(),
     val tenantSearchQuery: String = "",
@@ -86,6 +88,7 @@ data class PgUiState(
     val overdueRentRecords: List<RentRecordWithDetails> = emptyList(),
     val pendingVerificationRecords: List<RentRecordWithDetails> = emptyList(),
     val rentFilter: RentFilter = RentFilter.ALL,
+    val rentSearchQuery: String = "",
     val issues: List<MaintenanceIssueEntity> = emptyList(),
     val filteredIssues: List<MaintenanceIssueEntity> = emptyList(),
     val issueFilter: IssueFilter = IssueFilter.ACTIVE,
@@ -103,9 +106,11 @@ private data class FilterState(
     val billingMonth: String,
     val selectedFloor: Int?,
     val vacantOnly: Boolean,
+    val roomSearch: String,
     val tenantSearch: String,
     val showVacatedTenants: Boolean,
     val rentFilter: RentFilter,
+    val rentSearch: String,
     val issueFilter: IssueFilter
 )
 
@@ -132,9 +137,11 @@ class PgViewModel(
     private val _selectedBillingMonth = MutableStateFlow(BillingMonthUtil.currentMonthKey())
     private val _selectedFloor = MutableStateFlow<Int?>(null)
     private val _vacantOnly = MutableStateFlow(false)
+    private val _roomSearch = MutableStateFlow("")
     private val _tenantSearch = MutableStateFlow("")
     private val _showVacatedTenants = MutableStateFlow(false)
     private val _rentFilter = MutableStateFlow(RentFilter.ALL)
+    private val _rentSearch = MutableStateFlow("")
     private val _issueFilter = MutableStateFlow(IssueFilter.ACTIVE)
     private val _authError = MutableStateFlow<String?>(null)
 
@@ -152,15 +159,21 @@ class PgViewModel(
             billingMonth = month,
             selectedFloor = floor,
             vacantOnly = vacantOnly,
+            roomSearch = "",
             tenantSearch = search,
             showVacatedTenants = showVacated,
             rentFilter = RentFilter.ALL,
+            rentSearch = "",
             issueFilter = IssueFilter.ACTIVE
         )
     }.combine(_rentFilter) { base, rentFilter ->
         base.copy(rentFilter = rentFilter)
     }.combine(_issueFilter) { base, issueFilter ->
         base.copy(issueFilter = issueFilter)
+    }.combine(_roomSearch) { base, roomSearch ->
+        base.copy(roomSearch = roomSearch)
+    }.combine(_rentSearch) { base, rentSearch ->
+        base.copy(rentSearch = rentSearch)
     }
 
     private val dataFlow = _activeRepository.flatMapLatest { repo ->
@@ -206,10 +219,16 @@ class PgViewModel(
         val availableFloors = raw.rooms.map { it.floor }.distinct().sorted()
         val effectiveFloor = filters.selectedFloor?.takeIf { it in availableFloors }
 
+        val roomSearchTerm = filters.roomSearch.trim().lowercase()
         val filteredRooms = roomsWithOccupancy.filter { item ->
             val floorMatch = effectiveFloor == null || item.room.floor == effectiveFloor
             val vacantMatch = !filters.vacantOnly || item.vacantBeds > 0
-            floorMatch && vacantMatch
+            val queryMatch = roomSearchTerm.isEmpty() ||
+                item.room.roomNumber.lowercase().contains(roomSearchTerm) ||
+                item.room.floor.toString().contains(roomSearchTerm) ||
+                "floor ${item.room.floor}".contains(roomSearchTerm) ||
+                item.activeTenants.any { it.fullName.lowercase().contains(roomSearchTerm) }
+            floorMatch && vacantMatch && queryMatch
         }
 
         val activeMoveOuts = community.moveOutNotices.filter {
@@ -302,15 +321,23 @@ class PgViewModel(
             .map(::toRentDetails)
             .sortedByDescending { it.record.submittedAtMillis ?: 0L }
 
+        val rentSearchTerm = filters.rentSearch.trim().lowercase()
         val filteredRentRecords = monthRentDetails.filter { item ->
-            when (filters.rentFilter) {
+            val filterMatch = when (filters.rentFilter) {
                 RentFilter.ALL -> true
+                RentFilter.UNPAID -> item.rentStatus != RentStatus.PAID
                 RentFilter.OVERDUE -> item.isOverdue
                 RentFilter.VERIFYING -> item.rentStatus == RentStatus.VERIFYING
                 RentFilter.PENDING -> item.rentStatus == RentStatus.PENDING
                 RentFilter.PARTIAL -> item.rentStatus == RentStatus.PARTIAL
                 RentFilter.PAID -> item.rentStatus == RentStatus.PAID
             }
+            val queryMatch = rentSearchTerm.isEmpty() ||
+                item.tenantName.lowercase().contains(rentSearchTerm) ||
+                item.roomNumber.lowercase().contains(rentSearchTerm) ||
+                item.tenantPhone.lowercase().contains(rentSearchTerm) ||
+                item.record.note.lowercase().contains(rentSearchTerm)
+            filterMatch && queryMatch
         }
 
         val filteredIssues = raw.issues.filter { issue ->
@@ -370,6 +397,7 @@ class PgViewModel(
             availableFloors = availableFloors,
             selectedFloor = effectiveFloor,
             vacantOnly = filters.vacantOnly,
+            roomSearchQuery = filters.roomSearch,
             tenants = tenantsWithDetails,
             filteredTenants = filteredTenants,
             tenantSearchQuery = filters.tenantSearch,
@@ -381,6 +409,7 @@ class PgViewModel(
             overdueRentRecords = overdueAll,
             pendingVerificationRecords = pendingVerificationAll,
             rentFilter = filters.rentFilter,
+            rentSearchQuery = filters.rentSearch,
             issues = raw.issues,
             filteredIssues = filteredIssues,
             issueFilter = filters.issueFilter,
@@ -558,9 +587,11 @@ class PgViewModel(
     private fun resetFilters() {
         _selectedBillingMonth.value = BillingMonthUtil.currentMonthKey()
         _rentFilter.value = RentFilter.ALL
+        _rentSearch.value = ""
         _issueFilter.value = IssueFilter.ACTIVE
         _selectedFloor.value = null
         _vacantOnly.value = false
+        _roomSearch.value = ""
         _tenantSearch.value = ""
         _showVacatedTenants.value = false
     }
@@ -707,6 +738,10 @@ class PgViewModel(
         _vacantOnly.value = !_vacantOnly.value
     }
 
+    fun setRoomSearch(query: String) {
+        _roomSearch.value = query
+    }
+
     fun setTenantSearch(query: String) {
         _tenantSearch.value = query
     }
@@ -717,6 +752,10 @@ class PgViewModel(
 
     fun setRentFilter(filter: RentFilter) {
         _rentFilter.value = filter
+    }
+
+    fun setRentSearch(query: String) {
+        _rentSearch.value = query
     }
 
     fun openRentMonthWithFilter(billingMonth: String, filter: RentFilter) {

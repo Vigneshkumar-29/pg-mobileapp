@@ -54,8 +54,10 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -98,15 +100,16 @@ fun RoomFormDialog(
     onDismiss: () -> Unit,
     onSave: (RoomEntity) -> Unit
 ) {
-    var roomNumber by remember { mutableStateOf(initialRoom?.roomNumber ?: "") }
-    var floorText by remember { mutableStateOf((initialRoom?.floor ?: 1).toString()) }
-    var totalBeds by remember { mutableIntStateOf(initialRoom?.totalBeds ?: 2) }
-    var rentText by remember { mutableStateOf(initialRoom?.rentPerBed?.toString() ?: "9500") }
-    var depositText by remember { mutableStateOf(initialRoom?.securityDeposit?.toString() ?: "15000") }
-    var hasAc by remember { mutableStateOf(initialRoom?.hasAc ?: true) }
-    var hasAttachedBath by remember { mutableStateOf(initialRoom?.hasAttachedBath ?: true) }
-    var notes by remember { mutableStateOf(initialRoom?.notes ?: "") }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    val roomKey = initialRoom?.id ?: 0L
+    var roomNumber by rememberSaveable(roomKey) { mutableStateOf(initialRoom?.roomNumber ?: "") }
+    var floorText by rememberSaveable(roomKey) { mutableStateOf((initialRoom?.floor ?: 1).toString()) }
+    var totalBeds by rememberSaveable(roomKey) { mutableIntStateOf(initialRoom?.totalBeds ?: 2) }
+    var rentText by rememberSaveable(roomKey) { mutableStateOf(initialRoom?.rentPerBed?.toString() ?: "9500") }
+    var depositText by rememberSaveable(roomKey) { mutableStateOf(initialRoom?.securityDeposit?.toString() ?: "15000") }
+    var hasAc by rememberSaveable(roomKey) { mutableStateOf(initialRoom?.hasAc ?: true) }
+    var hasAttachedBath by rememberSaveable(roomKey) { mutableStateOf(initialRoom?.hasAttachedBath ?: true) }
+    var notes by rememberSaveable(roomKey) { mutableStateOf(initialRoom?.notes ?: "") }
+    var errorMessage by rememberSaveable(roomKey) { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -280,442 +283,6 @@ fun RoomFormDialog(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-fun TenantFormDialog(
-    rooms: List<RoomWithOccupancy>,
-    preselectedRoomId: Long? = null,
-    initialTenant: TenantEntity? = null,
-    currencySymbol: String,
-    onDismiss: () -> Unit,
-    onSave: (TenantEntity) -> Unit
-) {
-    val selectableRooms = remember(rooms, initialTenant) {
-        rooms.filter { it.vacantBeds > 0 || it.room.id == initialTenant?.roomId }
-    }
-    val defaultRoom = remember(selectableRooms, preselectedRoomId, initialTenant) {
-        selectableRooms.firstOrNull { it.room.id == (initialTenant?.roomId ?: preselectedRoomId) }
-            ?: selectableRooms.firstOrNull()
-    }
-
-    var selectedRoom by remember { mutableStateOf(defaultRoom) }
-    var roomMenuExpanded by remember { mutableStateOf(false) }
-
-    var fullName by remember { mutableStateOf(initialTenant?.fullName ?: "") }
-    var phone by remember { mutableStateOf(initialTenant?.phone ?: "") }
-    var bedLabel by remember {
-        mutableStateOf(
-            initialTenant?.bedLabel ?: defaultRoom?.let {
-                BillingMonthUtil.nextAvailableBedLabel(
-                    it.room.totalBeds,
-                    it.activeTenants.map { t -> t.bedLabel }.toSet()
-                )
-            } ?: "Bed A"
-        )
-    }
-    var monthlyRentText by remember {
-        mutableStateOf(
-            (initialTenant?.monthlyRent ?: defaultRoom?.room?.rentPerBed ?: 9000).toString()
-        )
-    }
-    var depositText by remember {
-        mutableStateOf(
-            (initialTenant?.securityDeposit ?: defaultRoom?.room?.securityDeposit ?: 15000).toString()
-        )
-    }
-    var idProofType by remember {
-        mutableStateOf(initialTenant?.idProofType ?: IdProofType.AADHAAR.label)
-    }
-    var idProofNumber by remember { mutableStateOf(initialTenant?.idProofNumber ?: "") }
-    var checkInDateMillis by remember {
-        mutableStateOf(initialTenant?.checkInDateMillis ?: System.currentTimeMillis())
-    }
-    var showCheckInDatePicker by remember { mutableStateOf(false) }
-    var emergencyContact by remember { mutableStateOf(initialTenant?.emergencyContact ?: "") }
-    var notes by remember { mutableStateOf(initialTenant?.notes ?: "") }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-
-    val previewRent = monthlyRentText.toIntOrNull() ?: 0
-    val realCurrentMonthKey = remember { BillingMonthUtil.currentMonthKey() }
-    val checkInMonthKey = remember(checkInDateMillis) {
-        BillingMonthUtil.monthKeyFromMillis(checkInDateMillis)
-    }
-    val billingPreviewText = remember(initialTenant, previewRent, realCurrentMonthKey, checkInMonthKey, checkInDateMillis, currencySymbol) {
-        if (initialTenant != null || previewRent <= 0) {
-            null
-        } else {
-            val currentLabel = BillingMonthUtil.formatMonthLabel(realCurrentMonthKey)
-            when {
-                checkInMonthKey < realCurrentMonthKey -> {
-                    "Current month ($currentLabel): Full rent ${BillingMonthUtil.formatCurrency(previewRent, currencySymbol)} (earlier check-in)"
-                }
-                checkInMonthKey == realCurrentMonthKey -> {
-                    val prorated = BillingMonthUtil.calculateRentForMonth(previewRent, realCurrentMonthKey, checkInDateMillis)
-                    if (prorated.isProrated) {
-                        "Current month ($currentLabel) pro-rated: ${BillingMonthUtil.formatCurrency(prorated.baseRent, currencySymbol)} (${prorated.billableDays}/${prorated.totalDays} days)"
-                    } else {
-                        "Current month ($currentLabel): Full rent ${BillingMonthUtil.formatCurrency(prorated.baseRent, currencySymbol)}"
-                    }
-                }
-                else -> {
-                    val futureLabel = BillingMonthUtil.formatMonthLabel(checkInMonthKey)
-                    "Future check-in ($futureLabel): No bill created yet"
-                }
-            }
-        }
-    }
-
-    if (showCheckInDatePicker) {
-        val initialUtcMillis = remember(checkInDateMillis) {
-            val local = Calendar.getInstance().apply { timeInMillis = checkInDateMillis }
-            Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
-                clear()
-                set(local.get(Calendar.YEAR), local.get(Calendar.MONTH), local.get(Calendar.DAY_OF_MONTH))
-            }.timeInMillis
-        }
-        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initialUtcMillis)
-        DatePickerDialog(
-            onDismissRequest = { showCheckInDatePicker = false },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        datePickerState.selectedDateMillis?.let { selectedUtc ->
-                            val utc = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
-                                timeInMillis = selectedUtc
-                            }
-                            checkInDateMillis = Calendar.getInstance().apply {
-                                clear()
-                                set(
-                                    utc.get(Calendar.YEAR),
-                                    utc.get(Calendar.MONTH),
-                                    utc.get(Calendar.DAY_OF_MONTH),
-                                    10,
-                                    0
-                                )
-                            }.timeInMillis
-                        }
-                        showCheckInDatePicker = false
-                    },
-                    modifier = Modifier.testTag("confirm_checkin_date_button")
-                ) {
-                    Text(stringResource(R.string.action_save))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCheckInDatePicker = false }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            }
-        ) {
-            DatePicker(state = datePickerState)
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = if (initialTenant == null) {
-                    stringResource(R.string.dialog_checkin_tenant)
-                } else {
-                    stringResource(R.string.dialog_edit_tenant)
-                },
-                style = MaterialTheme.typography.titleLarge
-            )
-        },
-        text = {
-            if (selectableRooms.isEmpty()) {
-                Text(
-                    text = "All rooms are full or no rooms exist yet. Add a room or increase bed capacity before checking in a tenant.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    OutlinedTextField(
-                        value = fullName,
-                        onValueChange = {
-                            fullName = it
-                            errorMessage = null
-                        },
-                        label = { Text(stringResource(R.string.label_full_name)) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("tenant_name_input")
-                    )
-
-                    OutlinedTextField(
-                        value = phone,
-                        onValueChange = {
-                            phone = it
-                            errorMessage = null
-                        },
-                        label = { Text(stringResource(R.string.label_phone)) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("tenant_phone_input")
-                    )
-
-                    ExposedDropdownMenuBox(
-                        expanded = roomMenuExpanded,
-                        onExpandedChange = { roomMenuExpanded = it }
-                    ) {
-                        OutlinedTextField(
-                            value = selectedRoom?.let {
-                                "Room ${it.room.roomNumber} · Floor ${it.room.floor} (${it.vacantBeds} vacant)"
-                            } ?: "",
-                            onValueChange = {},
-                            readOnly = true,
-                            label = { Text(stringResource(R.string.label_select_room)) },
-                            trailingIcon = {
-                                ExposedDropdownMenuDefaults.TrailingIcon(expanded = roomMenuExpanded)
-                            },
-                            modifier = Modifier
-                                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                                .fillMaxWidth()
-                        )
-                        ExposedDropdownMenu(
-                            expanded = roomMenuExpanded,
-                            onDismissRequest = { roomMenuExpanded = false }
-                        ) {
-                            selectableRooms.forEach { roomItem ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            "Room ${roomItem.room.roomNumber} (${roomItem.room.sharingLabel}) · ${roomItem.vacantBeds} free"
-                                        )
-                                    },
-                                    onClick = {
-                                        selectedRoom = roomItem
-                                        if (initialTenant == null) {
-                                            monthlyRentText = roomItem.room.rentPerBed.toString()
-                                            depositText = roomItem.room.securityDeposit.toString()
-                                            bedLabel = BillingMonthUtil.nextAvailableBedLabel(
-                                                roomItem.room.totalBeds,
-                                                roomItem.activeTenants.map { it.bedLabel }.toSet()
-                                            )
-                                        }
-                                        roomMenuExpanded = false
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedTextField(
-                            value = bedLabel,
-                            onValueChange = {
-                                bedLabel = it
-                                errorMessage = null
-                            },
-                            label = { Text(stringResource(R.string.label_bed_label)) },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = monthlyRentText,
-                            onValueChange = {
-                                monthlyRentText = it.filter { ch -> ch.isDigit() }
-                                errorMessage = null
-                            },
-                            label = { Text("Rent ($currencySymbol)") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
-                    OutlinedTextField(
-                        value = depositText,
-                        onValueChange = { depositText = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("Deposit ($currencySymbol)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Surface(
-                            onClick = { showCheckInDatePicker = true },
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                            color = MaterialTheme.colorScheme.surface,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("tenant_checkin_date_button")
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 14.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column {
-                                    Text(
-                                        text = "Check-in Date",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = BillingMonthUtil.formatDate(checkInDateMillis),
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                                Icon(
-                                    imageVector = Icons.Filled.CalendarMonth,
-                                    contentDescription = "Select check-in date",
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                        if (billingPreviewText != null) {
-                            Text(
-                                text = billingPreviewText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.testTag("tenant_prorated_preview_text")
-                            )
-                        }
-                    }
-
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = stringResource(R.string.label_id_proof_type),
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            IdProofType.entries.forEach { proof ->
-                                FilterChip(
-                                    selected = idProofType == proof.label,
-                                    onClick = { idProofType = proof.label },
-                                    label = { Text(proof.label) }
-                                )
-                            }
-                        }
-                    }
-
-                    OutlinedTextField(
-                        value = idProofNumber,
-                        onValueChange = { idProofNumber = it },
-                        label = { Text(stringResource(R.string.label_id_proof_number)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    OutlinedTextField(
-                        value = emergencyContact,
-                        onValueChange = { emergencyContact = it },
-                        label = { Text(stringResource(R.string.label_emergency_contact)) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    OutlinedTextField(
-                        value = notes,
-                        onValueChange = { notes = it },
-                        label = { Text(stringResource(R.string.label_notes)) },
-                        maxLines = 2,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    if (errorMessage != null) {
-                        Text(
-                            text = errorMessage!!,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            if (selectableRooms.isNotEmpty()) {
-                Button(
-                    onClick = {
-                        val name = fullName.trim()
-                        val phoneTrimmed = phone.trim()
-                        val phoneDigits = phoneTrimmed.filter(Char::isDigit)
-                        val roomItem = selectedRoom
-                        val room = roomItem?.room
-                        val rent = monthlyRentText.toIntOrNull() ?: 0
-                        val deposit = depositText.toIntOrNull() ?: 0
-                        val effectiveBedLabel = bedLabel.trim().ifEmpty { "Bed A" }
-                        val editingId = initialTenant?.id ?: -1L
-                        val duplicatePhoneTenant = if (phoneDigits.isNotEmpty()) {
-                            rooms.flatMap { it.activeTenants }.firstOrNull { existing ->
-                                if (existing.id == editingId) return@firstOrNull false
-                                val existingDigits = existing.phone.filter(Char::isDigit)
-                                if (existingDigits.isEmpty()) return@firstOrNull false
-                                existingDigits == phoneDigits ||
-                                    (existingDigits.length >= 10 && phoneDigits.length >= 10 &&
-                                        existingDigits.takeLast(10) == phoneDigits.takeLast(10))
-                            }
-                        } else null
-                        val duplicateBedTenant = roomItem?.activeTenants?.firstOrNull { existing ->
-                            existing.id != editingId &&
-                                existing.bedLabel.trim().equals(effectiveBedLabel, ignoreCase = true)
-                        }
-                        when {
-                            name.isEmpty() -> errorMessage = "Enter tenant's full name."
-                            phoneDigits.length < 7 -> errorMessage = "Enter a valid contact phone number."
-                            duplicatePhoneTenant != null -> {
-                                errorMessage = "Phone already linked to active resident ${duplicatePhoneTenant.fullName}."
-                            }
-                            room == null -> errorMessage = "Select an available room."
-                            duplicateBedTenant != null -> {
-                                errorMessage = "$effectiveBedLabel in Room ${room.roomNumber} is occupied by ${duplicateBedTenant.fullName}."
-                            }
-                            rent <= 0 -> errorMessage = "Enter a valid monthly rent."
-                            else -> onSave(
-                                TenantEntity(
-                                    id = initialTenant?.id ?: 0L,
-                                    roomId = room.id,
-                                    bedLabel = effectiveBedLabel,
-                                    fullName = name,
-                                    phone = phoneTrimmed,
-                                    emergencyContact = emergencyContact.trim(),
-                                    idProofType = idProofType,
-                                    idProofNumber = idProofNumber.trim(),
-                                    monthlyRent = rent,
-                                    securityDeposit = deposit,
-                                    checkInDateMillis = checkInDateMillis,
-                                    checkOutDateMillis = initialTenant?.checkOutDateMillis,
-                                    isActive = initialTenant?.isActive ?: true,
-                                    notes = notes.trim()
-                                )
-                            )
-                        }
-                    },
-                    modifier = Modifier.testTag("save_tenant_button")
-                ) {
-                    Text(stringResource(R.string.action_save))
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.action_cancel))
-            }
-        }
-    )
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RecordPaymentDialog(
@@ -732,15 +299,15 @@ fun RecordPaymentDialog(
     onConfirm: (newPaymentAmount: Int, mode: PaymentMode, note: String) -> Unit
 ) {
     val balanceDue = (amountDue - currentAmountPaid).coerceAtLeast(0)
-    var amountText by remember(balanceDue) {
+    var amountText by rememberSaveable(balanceDue) {
         mutableStateOf(if (balanceDue > 0) balanceDue.toString() else "")
     }
-    var selectedMode by remember {
+    var selectedMode by rememberSaveable {
         mutableStateOf(
             PaymentMode.entries.firstOrNull { it.label == initialModeLabel } ?: PaymentMode.UPI
         )
     }
-    var note by remember { mutableStateOf("") }
+    var note by rememberSaveable { mutableStateOf("") }
     val parsedAmount = amountText.toIntOrNull() ?: 0
     val exceedsBalance = parsedAmount > balanceDue
     val reversedPaymentIds = remember(existingPayments) {
@@ -977,13 +544,14 @@ fun IssueFormDialog(
     onDismiss: () -> Unit,
     onSave: (MaintenanceIssueEntity) -> Unit
 ) {
-    var title by remember { mutableStateOf("") }
-    var selectedRoom by remember { mutableStateOf<RoomEntity?>(null) }
+    var title by rememberSaveable { mutableStateOf("") }
+    var selectedRoomId by rememberSaveable { mutableLongStateOf(-1L) }
+    val selectedRoom = rooms.firstOrNull { it.room.id == selectedRoomId }?.room
     var roomExpanded by remember { mutableStateOf(false) }
-    var selectedCategory by remember { mutableStateOf(IssueCategory.PLUMBING) }
-    var selectedPriority by remember { mutableStateOf(IssuePriority.MEDIUM) }
-    var description by remember { mutableStateOf("") }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var selectedCategory by rememberSaveable { mutableStateOf(IssueCategory.PLUMBING) }
+    var selectedPriority by rememberSaveable { mutableStateOf(IssuePriority.MEDIUM) }
+    var description by rememberSaveable { mutableStateOf("") }
+    var errorMessage by rememberSaveable { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1034,7 +602,7 @@ fun IssueFormDialog(
                         DropdownMenuItem(
                             text = { Text("Common Area") },
                             onClick = {
-                                selectedRoom = null
+                                selectedRoomId = -1L
                                 roomExpanded = false
                             }
                         )
@@ -1042,7 +610,7 @@ fun IssueFormDialog(
                             DropdownMenuItem(
                                 text = { Text("Room ${item.room.roomNumber} · Floor ${item.room.floor}") },
                                 onClick = {
-                                    selectedRoom = item.room
+                                    selectedRoomId = item.room.id
                                     roomExpanded = false
                                 }
                             )
@@ -1156,9 +724,9 @@ fun CustomerPayRentDialog(
     val clipboardManager = remember(context) {
         context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
     }
-    var selectedMode by remember { mutableStateOf(PaymentMode.UPI) }
-    var referenceNote by remember { mutableStateOf("") }
-    var refError by remember { mutableStateOf<String?>(null) }
+    var selectedMode by rememberSaveable(billingMonth) { mutableStateOf(PaymentMode.UPI) }
+    var referenceNote by rememberSaveable(billingMonth) { mutableStateOf("") }
+    var refError by rememberSaveable(billingMonth) { mutableStateOf<String?>(null) }
     val monthLabel = BillingMonthUtil.formatMonthLabel(billingMonth)
     val hasBreakdown = electricityCharge != 0 || extraAdjustment != 0 || lateFeeApplied != 0
     val requiresUtr = selectedMode != PaymentMode.CASH
@@ -1200,9 +768,9 @@ fun CustomerPayRentDialog(
             ) {
                 // Locked Owner-Set Rent Summary Card
                 Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                    color = MaterialTheme.colorScheme.primaryContainer,
                     shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -1216,14 +784,13 @@ fun CustomerPayRentDialog(
                             Icon(
                                 imageVector = Icons.Filled.Lock,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
                                 text = "AMOUNT SET BY PG OWNER",
                                 fontFamily = DmMonoFontFamily,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                         }
@@ -1477,11 +1044,11 @@ fun CustomerComplaintDialog(
     onDismiss: () -> Unit,
     onSubmit: (title: String, category: IssueCategory, priority: IssuePriority, description: String) -> Unit
 ) {
-    var title by remember { mutableStateOf("") }
-    var selectedCategory by remember { mutableStateOf(IssueCategory.PLUMBING) }
-    var selectedPriority by remember { mutableStateOf(IssuePriority.MEDIUM) }
-    var description by remember { mutableStateOf("") }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var title by rememberSaveable { mutableStateOf("") }
+    var selectedCategory by rememberSaveable { mutableStateOf(IssueCategory.PLUMBING) }
+    var selectedPriority by rememberSaveable { mutableStateOf(IssuePriority.MEDIUM) }
+    var description by rememberSaveable { mutableStateOf("") }
+    var errorMessage by rememberSaveable { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,

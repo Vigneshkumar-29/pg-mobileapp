@@ -41,7 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,10 +95,38 @@ fun CustomerPortalShell(
     viewModel: PgViewModel,
     snackbarHostState: SnackbarHostState
 ) {
-    var currentDestination by remember { mutableStateOf(CustomerDestination.STAY) }
-    var showComplaintDialog by remember { mutableStateOf(false) }
-    var showMoveOutDialog by remember { mutableStateOf(false) }
-    var payRentTarget by remember { mutableStateOf<PayRentTarget?>(null) }
+    var currentDestination by rememberSaveable { mutableStateOf(CustomerDestination.STAY) }
+    var showComplaintDialog by rememberSaveable { mutableStateOf(false) }
+    var showMoveOutDialog by rememberSaveable { mutableStateOf(false) }
+    var payRentMonthKey by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val payRentTarget: PayRentTarget? = payRentMonthKey?.let { month ->
+        val portal = uiState.customerPortal
+        val matched = portal.rentHistory.firstOrNull { it.billingMonth == month }
+            ?: portal.currentMonthRent?.takeIf { it.billingMonth == month }
+        if (matched != null) {
+            PayRentTarget(
+                billingMonth = matched.billingMonth,
+                ownerSetMonthlyRent = matched.amountDue,
+                amountPayableNow = (matched.amountDue - matched.amountPaid).coerceAtLeast(0),
+                baseRent = matched.effectiveBaseRent,
+                electricityCharge = matched.electricityCharge,
+                extraAdjustment = matched.extraAdjustment,
+                lateFeeApplied = matched.lateFeeApplied
+            )
+        } else {
+            val fallbackDue = portal.currentMonthAmountDue
+            PayRentTarget(
+                billingMonth = month,
+                ownerSetMonthlyRent = fallbackDue,
+                amountPayableNow = portal.currentMonthBalance,
+                baseRent = fallbackDue,
+                electricityCharge = 0,
+                extraAdjustment = 0,
+                lateFeeApplied = 0
+            )
+        }
+    }
 
     BackHandler(enabled = currentDestination != CustomerDestination.STAY) {
         currentDestination = CustomerDestination.STAY
@@ -231,17 +259,8 @@ fun CustomerPortalShell(
                                 onPayCurrentMonthRent = {
                                     val portal = uiState.customerPortal
                                     val curRent = portal.currentMonthRent
-                                    val month = curRent?.billingMonth
+                                    payRentMonthKey = curRent?.billingMonth
                                         ?: portal.currentBillingMonth.ifBlank { BillingMonthUtil.currentMonthKey() }
-                                    payRentTarget = PayRentTarget(
-                                        billingMonth = month,
-                                        ownerSetMonthlyRent = portal.currentMonthAmountDue,
-                                        amountPayableNow = portal.currentMonthBalance,
-                                        baseRent = curRent?.effectiveBaseRent ?: portal.currentMonthAmountDue,
-                                        electricityCharge = curRent?.electricityCharge ?: 0,
-                                        extraAdjustment = curRent?.extraAdjustment ?: 0,
-                                        lateFeeApplied = curRent?.lateFeeApplied ?: 0
-                                    )
                                 },
                                 onSubmitMoveOut = { showMoveOutDialog = true },
                                 onCancelMoveOut = { viewModel.cancelMoveOutNotice(it) },
@@ -253,16 +272,8 @@ fun CustomerPortalShell(
                         CustomerDestination.RENT -> {
                             CustomerRentScreen(
                                 uiState = uiState,
-                                onPayForMonth = { month, monthlyRent, balanceDue, baseRent, elec, adj, lateFee ->
-                                    payRentTarget = PayRentTarget(
-                                        billingMonth = month,
-                                        ownerSetMonthlyRent = monthlyRent,
-                                        amountPayableNow = balanceDue,
-                                        baseRent = baseRent,
-                                        electricityCharge = elec,
-                                        extraAdjustment = adj,
-                                        lateFeeApplied = lateFee
-                                    )
+                                onPayForMonth = { month, _, _, _, _, _, _ ->
+                                    payRentMonthKey = month
                                 },
                                 modifier = contentModifier
                             )
@@ -349,10 +360,10 @@ fun CustomerPortalShell(
             electricityCharge = target.electricityCharge,
             extraAdjustment = target.extraAdjustment,
             lateFeeApplied = target.lateFeeApplied,
-            onDismiss = { payRentTarget = null },
+            onDismiss = { payRentMonthKey = null },
             onConfirmPayment = { mode, refNote ->
                 viewModel.submitCustomerRentPayment(target.billingMonth, mode, refNote)
-                payRentTarget = null
+                payRentMonthKey = null
             }
         )
     }

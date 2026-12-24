@@ -11,6 +11,8 @@ import com.example.data.model.PAYMENT_MODE_DEPOSIT_DEDUCTION
 import com.example.data.model.PAYMENT_MODE_REVERSAL
 import com.example.data.model.PaymentMode
 import com.example.data.model.parseReversedPaymentId
+import com.example.data.model.stripFlaggedNote
+import com.example.data.model.withFlaggedNote
 import com.example.data.model.RentRecordEntity
 import com.example.data.model.RentStatus
 import com.example.data.model.RoomEntity
@@ -659,5 +661,62 @@ class PaymentsAndSettlementTest {
         assertEquals(11000, afterBreakdown.amountDue)
         assertEquals(10000, afterBreakdown.amountPaid)
         assertEquals(RentStatus.PARTIAL.name, afterBreakdown.status)
+    }
+
+    @Test
+    fun `flagged payment note is stripped on approve and direct pay while other bill notes remain`() = runTest {
+        assertEquals(
+            "Pro-rated: 15/30 days | AC meter 40",
+            stripFlaggedNote("Pro-rated: 15/30 days | Payment flagged: UTR mismatch | AC meter 40")
+        )
+        assertEquals("", stripFlaggedNote("Payment flagged: Screenshot unclear"))
+        assertEquals(
+            "Pro-rated: 15/30 days | Payment flagged: Wrong UTR",
+            withFlaggedNote("Pro-rated: 15/30 days | Payment flagged: Old reason", "Wrong UTR")
+        )
+
+        val (roomId, tenant) = seedRoomAndTenant(monthlyRent = 10000)
+
+        // Case 1: Bill with existing note -> customer submits -> owner flags -> customer resubmits -> owner approves
+        val approvedBillId = db.pgDao().insertRentRecord(
+            RentRecordEntity(
+                tenantId = tenant.id,
+                roomId = roomId,
+                billingMonth = "2026-11",
+                baseRent = 10000,
+                amountDue = 10000,
+                note = "Pro-rated: 15/30 days | AC meter 40"
+            )
+        )
+        repo.submitCustomerRentPayment(tenant, "2026-11", PaymentMode.UPI, "UTR111").getOrThrow()
+        repo.rejectCustomerRentPayment(db.pgDao().getRentRecordById(approvedBillId)!!, "UTR mismatch")
+        val flagged = db.pgDao().getRentRecordById(approvedBillId)!!
+        assertTrue(flagged.note.contains("Payment flagged: UTR mismatch"))
+        assertTrue(flagged.note.contains("Pro-rated: 15/30 days"))
+        assertTrue(flagged.note.contains("AC meter 40"))
+
+        repo.submitCustomerRentPayment(tenant, "2026-11", PaymentMode.UPI, "UTR222").getOrThrow()
+        repo.approveCustomerRentPayment(db.pgDao().getRentRecordById(approvedBillId)!!)
+        val afterApprove = db.pgDao().getRentRecordById(approvedBillId)!!
+        assertEquals(RentStatus.PAID.name, afterApprove.status)
+        assertEquals("Pro-rated: 15/30 days | AC meter 40", afterApprove.note)
+        assertFalse(afterApprove.note.contains("Payment flagged:", ignoreCase = true))
+
+        // Case 2: Flagged bill paid directly by owner (partial payment also clears the flag note)
+        val directBillId = db.pgDao().insertRentRecord(
+            RentRecordEntity(
+                tenantId = tenant.id,
+                roomId = roomId,
+                billingMonth = "2026-12",
+                baseRent = 10000,
+                amountDue = 10000,
+                note = "Payment flagged: Amount short"
+            )
+        )
+        repo.recordRentPayment(db.pgDao().getRentRecordById(directBillId)!!, 4000, PaymentMode.CASH, "Partial cash")
+        val afterDirect = db.pgDao().getRentRecordById(directBillId)!!
+        assertEquals(RentStatus.PARTIAL.name, afterDirect.status)
+        assertEquals("", afterDirect.note)
+        assertEquals("Partial cash", db.pgDao().getPaymentsForRentRecordOnce(directBillId).single().referenceNote)
     }
 }

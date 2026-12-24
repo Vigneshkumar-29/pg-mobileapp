@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -41,6 +42,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,19 +59,28 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.DmMonoFontFamily
+import com.example.ui.theme.EditorialChipTextLight
+import com.example.ui.theme.EditorialDarkCaption
+import com.example.ui.theme.EditorialDarkMutedLabel
 import com.example.ui.theme.EditorialHoney
 import com.example.ui.theme.EditorialHoneyBorder
 import com.example.ui.theme.EditorialHoneyChip
 import com.example.ui.theme.EditorialHoneyDeep
 import com.example.ui.theme.EditorialHoneySoft
 import com.example.ui.theme.EditorialHoneyTrayBorderDark
+import com.example.ui.theme.EditorialHoneyTrayBottomDark
+import com.example.ui.theme.EditorialHoneyTrayBottomLight
 import com.example.ui.theme.EditorialHoneyTrayDark
 import com.example.ui.theme.EditorialInk
+import com.example.ui.theme.EditorialInkBorderDark
+import com.example.ui.theme.EditorialInkBorderLight
 import com.example.ui.theme.EditorialInkElevated
 import com.example.ui.theme.EditorialInkMuted
 import com.example.ui.theme.LocalNestPgDarkTheme
@@ -138,14 +149,11 @@ fun GreetingHeaderRow(
                             Text(
                                 text = subtitleBadge,
                                 fontFamily = DmMonoFontFamily,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold
-                                ),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = if (isDark) EditorialHoney else EditorialHoneyDeep,
                                 maxLines = 1,
                                 softWrap = false,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                             )
                         }
                     }
@@ -251,14 +259,18 @@ fun SplitMetricCard(
                 Column(
                     modifier = Modifier
                         .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .let { m -> if (onLeftClick != null) m.clickable(onClick = onLeftClick) else m }
-                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = listOfNotNull(leftLabel, leftValue, leftCaption).joinToString(", ")
+                        }
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     Text(
                         text = leftLabel,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -295,14 +307,18 @@ fun SplitMetricCard(
                 Column(
                     modifier = Modifier
                         .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .let { m -> if (onRightClick != null) m.clickable(onClick = onRightClick) else m }
-                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = listOfNotNull(rightLabel, rightValue, rightCaption).joinToString(", ")
+                        }
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     Text(
                         text = rightLabel,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -364,7 +380,7 @@ fun AmberCapPillButton(
     val isDark = LocalNestPgDarkTheme.current
     val pillBg = if (isDark) EditorialInkElevated else EditorialInk
     val pillBorder = if (isDark) {
-        if (useLightCap) Color(0xFF3E424A) else EditorialHoneyBorder.copy(alpha = 0.6f)
+        if (useLightCap) EditorialInkBorderDark else EditorialHoneyBorder.copy(alpha = 0.65f)
     } else {
         EditorialInk
     }
@@ -444,7 +460,7 @@ fun FloatingInkPillNavBar(
 ) {
     val isDark = LocalNestPgDarkTheme.current
     val pillContainer = if (isDark) EditorialInkElevated else EditorialInk
-    val pillBorder = if (isDark) Color(0xFF3A3F47) else Color(0xFF2B2D32)
+    val pillBorder = if (isDark) EditorialInkBorderDark else EditorialInkBorderLight
 
     Box(
         modifier = modifier
@@ -479,7 +495,7 @@ fun FloatingInkPillNavBar(
                     val iconTint by animateColorAsState(
                         targetValue = when {
                             selected -> EditorialInk
-                            else -> Color(0xFFCFCAC0)
+                            else -> EditorialDarkCaption
                         },
                         animationSpec = tween(180),
                         label = "nav_icon_tint"
@@ -528,7 +544,7 @@ fun FloatingInkPillNavBar(
                                 Text(
                                     text = if (item.badgeCount > 9) "9+" else item.badgeCount.toString(),
                                     fontFamily = DmMonoFontFamily,
-                                    fontSize = 9.sp,
+                                    fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = EditorialInk,
                                     maxLines = 1
@@ -579,23 +595,22 @@ fun FolderTabbedTray(
 ) {
     val isDark = LocalNestPgDarkTheme.current
     val trayBrush = if (isDark) {
-        Brush.verticalGradient(listOf(EditorialHoneyTrayDark, Color(0xFF1E1A11)))
+        Brush.verticalGradient(listOf(EditorialHoneyTrayDark, EditorialHoneyTrayBottomDark))
     } else {
-        Brush.verticalGradient(listOf(EditorialHoney, Color(0xFFFCE29B)))
+        Brush.verticalGradient(listOf(EditorialHoney, EditorialHoneyTrayBottomLight))
     }
     val trayBorder = if (isDark) EditorialHoneyTrayBorderDark else EditorialHoneyBorder
-    val headerTextColor = if (isDark) EditorialHoney else EditorialInk
 
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(0.dp)
     ) {
-        // Optional row label above the tray (like "Top Events" / "See All")
+        // Optional row label above the tray
         if (!title.isNullOrBlank() || trailingHeader != null) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -614,7 +629,7 @@ fun FolderTabbedTray(
         if (tabs.isNotEmpty()) {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 itemsIndexed(tabs) { _, tab ->
@@ -626,10 +641,9 @@ fun FolderTabbedTray(
                         else -> EditorialHoneyChip
                     }
                     val pillFg = when {
-                        isSelected && isDark -> EditorialInk
                         isSelected -> EditorialInk
                         isDark -> EditorialHoney
-                        else -> EditorialInk.copy(alpha = 0.78f)
+                        else -> EditorialChipTextLight
                     }
                     val pillBorder = when {
                         isSelected -> if (isDark) EditorialHoney else Color.White
@@ -670,20 +684,19 @@ fun FolderTabbedTray(
                             )
                             if (tab.count != null) {
                                 Surface(
-                                    color = if (isSelected) {
-                                        EditorialInk.copy(alpha = if (isDark) 0.14f else 0.08f)
+                                    color = if (isDark && !isSelected) {
+                                        EditorialHoneyBorder.copy(alpha = 0.25f)
                                     } else {
-                                        Color.Black.copy(alpha = if (isDark) 0.28f else 0.07f)
+                                        EditorialInk.copy(alpha = 0.1f)
                                     },
                                     shape = RoundedCornerShape(999.dp)
                                 ) {
                                     Text(
                                         text = tab.count.toString(),
                                         fontFamily = DmMonoFontFamily,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                         color = pillFg,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                     )
                                 }
                             }
@@ -705,15 +718,12 @@ fun FolderTabbedTray(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(14.dp),
+                    .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 content()
             }
         }
-        // Suppress unused variable warning cleanly
-        @Suppress("UNUSED_EXPRESSION")
-        headerTextColor
     }
 }
 
@@ -729,8 +739,8 @@ data class CollectionTrendPoint(
 )
 
 /**
- * Smooth cubic-Bezier collection trend sparkline card inspired by the reference curve chart.
- * Animates line draw-in smoothly on load and highlights the selected billing month point.
+ * Smooth dual-series cubic-Bezier collection trend chart (Collected vs Expected).
+ * Animates line draw-in smoothly and lets users tap any month label to inspect its exact figures.
  */
 @Composable
 fun CollectionTrendSparklineCard(
@@ -746,16 +756,32 @@ fun CollectionTrendSparklineCard(
     LaunchedEffect(points) { played = true }
     val drawProgress by animateFloatAsState(
         targetValue = if (played) 1f else 0f,
-        animationSpec = tween(durationMillis = 650),
+        animationSpec = tween(durationMillis = 550),
         label = "sparkline_progress"
     )
+
+    val defaultSelectedKey = remember(points) {
+        (points.firstOrNull { it.isSelected } ?: points.lastOrNull())?.monthKey.orEmpty()
+    }
+    var inspectedMonthKey by rememberSaveable { mutableStateOf(defaultSelectedKey) }
+    val selectedPoint = remember(points, inspectedMonthKey) {
+        points.firstOrNull { it.monthKey == inspectedMonthKey }
+            ?: points.firstOrNull { it.isSelected }
+            ?: points.lastOrNull()
+    }
 
     val maxVal = remember(points) {
         points.maxOfOrNull { maxOf(it.collected, it.expected) }?.coerceAtLeast(1) ?: 1
     }
     val hasData = remember(points) { points.any { it.collected > 0 || it.expected > 0 } }
-    val selectedPoint = points.firstOrNull { it.isSelected } ?: points.lastOrNull()
+    val hasExpectedSeries = remember(points) { points.any { it.expected > 0 } }
+    val selectedPct = remember(selectedPoint) {
+        val pt = selectedPoint ?: return@remember 0
+        if (pt.expected <= 0) 0 else ((pt.collected.toFloat() / pt.expected.toFloat()) * 100f).toInt().coerceIn(0, 100)
+    }
+
     val strokeColor = if (isDark) EditorialHoney else EditorialInk
+    val expectedStrokeColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
     val fillTopColor = EditorialHoney.copy(alpha = if (isDark) 0.34f else 0.45f)
     val fillBottomColor = EditorialHoney.copy(alpha = 0.02f)
     val guideColor = MaterialTheme.colorScheme.outlineVariant
@@ -770,7 +796,7 @@ fun CollectionTrendSparklineCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
@@ -778,7 +804,7 @@ fun CollectionTrendSparklineCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = title,
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
@@ -787,11 +813,19 @@ fun CollectionTrendSparklineCard(
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 if (selectedPoint != null && hasData) {
-                    Column(horizontalAlignment = Alignment.End) {
+                    Spacer(Modifier.width(8.dp))
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        modifier = Modifier
+                            .semantics(mergeDescendants = true) {}
+                            .testTag("chart_selected_readout")
+                    ) {
                         Text(
                             text = BillingMonthUtil.formatCurrency(selectedPoint.collected, currencySymbol),
                             fontFamily = DmMonoFontFamily,
@@ -799,8 +833,54 @@ fun CollectionTrendSparklineCard(
                             style = MaterialTheme.typography.titleSmall,
                             color = if (isDark) EditorialHoney else EditorialInk
                         )
+                        val meta = if (selectedPoint.expected > 0) {
+                            "${selectedPoint.shortLabel} · $selectedPct% of ${BillingMonthUtil.formatCurrency(selectedPoint.expected, currencySymbol)}"
+                        } else {
+                            selectedPoint.shortLabel
+                        }
                         Text(
-                            text = selectedPoint.shortLabel,
+                            text = meta,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            if (hasData && hasExpectedSeries) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 14.dp, height = 3.dp)
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(strokeColor)
+                        )
+                        Text(
+                            text = "Collected",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 14.dp, height = 2.dp)
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(expectedStrokeColor)
+                        )
+                        Text(
+                            text = "Expected",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -827,15 +907,14 @@ fun CollectionTrendSparklineCard(
                 Canvas(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(86.dp)
+                        .height(92.dp)
                 ) {
-                    val horizontalPad = 12.dp.toPx()
+                    val horizontalPad = 14.dp.toPx()
                     val topPad = 12.dp.toPx()
                     val bottomPad = 10.dp.toPx()
                     val usableWidth = (size.width - horizontalPad * 2).coerceAtLeast(1f)
                     val usableHeight = (size.height - topPad - bottomPad).coerceAtLeast(1f)
 
-                    // Subtle dashed guide lines (Gestalt horizontal reference)
                     val dashEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
                     listOf(0f, 0.5f, 1f).forEach { frac ->
                         val y = topPad + usableHeight * frac
@@ -851,14 +930,18 @@ fun CollectionTrendSparklineCard(
                     val count = points.size
                     if (count < 2) return@Canvas
                     val stepX = usableWidth / (count - 1)
-                    val coords = points.mapIndexed { idx, pt ->
+                    val collectedCoords = points.mapIndexed { idx, pt ->
                         val x = horizontalPad + idx * stepX
                         val norm = (pt.collected.toFloat() / maxVal.toFloat()).coerceIn(0f, 1f)
-                        val y = topPad + usableHeight * (1f - norm)
-                        Offset(x, y)
+                        Offset(x, topPad + usableHeight * (1f - norm))
+                    }
+                    val expectedCoords = points.mapIndexed { idx, pt ->
+                        val x = horizontalPad + idx * stepX
+                        val norm = (pt.expected.toFloat() / maxVal.toFloat()).coerceIn(0f, 1f)
+                        Offset(x, topPad + usableHeight * (1f - norm))
                     }
 
-                    val linePath = Path().apply {
+                    fun buildSmoothPath(coords: List<Offset>): Path = Path().apply {
                         moveTo(coords.first().x, coords.first().y)
                         for (i in 0 until coords.lastIndex) {
                             val p0 = coords[i]
@@ -868,14 +951,28 @@ fun CollectionTrendSparklineCard(
                         }
                     }
 
+                    val expectedPath = buildSmoothPath(expectedCoords)
+                    val linePath = buildSmoothPath(collectedCoords)
                     val areaPath = Path().apply {
                         addPath(linePath)
-                        lineTo(coords.last().x, topPad + usableHeight)
-                        lineTo(coords.first().x, topPad + usableHeight)
+                        lineTo(collectedCoords.last().x, topPad + usableHeight)
+                        lineTo(collectedCoords.first().x, topPad + usableHeight)
                         close()
                     }
 
                     clipRect(right = size.width * drawProgress) {
+                        if (hasExpectedSeries) {
+                            drawPath(
+                                path = expectedPath,
+                                color = expectedStrokeColor,
+                                style = Stroke(
+                                    width = 1.8.dp.toPx(),
+                                    cap = StrokeCap.Round,
+                                    join = StrokeJoin.Round,
+                                    pathEffect = dashEffect
+                                )
+                            )
+                        }
                         drawPath(
                             path = areaPath,
                             brush = Brush.verticalGradient(
@@ -895,20 +992,20 @@ fun CollectionTrendSparklineCard(
                         )
                     }
 
-                    // Highlight dots
-                    coords.forEachIndexed { idx, pt ->
-                        val isSel = points[idx].isSelected
-                        if (isSel && drawProgress >= (idx.toFloat() / coords.lastIndex.coerceAtLeast(1))) {
-                            drawCircle(
-                                color = dotOuterColor,
-                                radius = 7.dp.toPx(),
-                                center = pt
+                    // Highlight active point
+                    val activeKey = selectedPoint?.monthKey
+                    collectedCoords.forEachIndexed { idx, pt ->
+                        val isSel = points[idx].monthKey == activeKey
+                        if (isSel && drawProgress >= (idx.toFloat() / collectedCoords.lastIndex.coerceAtLeast(1))) {
+                            drawLine(
+                                color = EditorialHoney.copy(alpha = 0.5f),
+                                start = Offset(pt.x, topPad),
+                                end = Offset(pt.x, topPad + usableHeight),
+                                strokeWidth = 1.5.dp.toPx(),
+                                pathEffect = dashEffect
                             )
-                            drawCircle(
-                                color = dotInnerColor,
-                                radius = 3.2.dp.toPx(),
-                                center = pt
-                            )
+                            drawCircle(color = dotOuterColor, radius = 7.dp.toPx(), center = pt)
+                            drawCircle(color = dotInnerColor, radius = 3.2.dp.toPx(), center = pt)
                         } else if (drawProgress > 0.85f) {
                             drawCircle(
                                 color = strokeColor.copy(alpha = 0.45f),
@@ -919,25 +1016,45 @@ fun CollectionTrendSparklineCard(
                     }
                 }
 
-                // Month captions row
+                // Tappable month selector row (>= 48dp touch targets)
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
+                    val activeKey = selectedPoint?.monthKey
                     points.forEach { pt ->
-                        Text(
-                            text = pt.shortLabel,
-                            fontFamily = DmMonoFontFamily,
-                            fontSize = 10.sp,
-                            fontWeight = if (pt.isSelected) FontWeight.Bold else FontWeight.Normal,
-                            color = if (pt.isSelected) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                        val isSel = pt.monthKey == activeKey
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(role = Role.Tab) { inspectedMonthKey = pt.monthKey }
+                                .testTag("chart_month_${pt.monthKey}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Surface(
+                                color = if (isSel) {
+                                    if (isDark) EditorialHoneyTrayDark else EditorialHoneySoft
+                                } else Color.Transparent,
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(
+                                    text = pt.shortLabel,
+                                    fontFamily = DmMonoFontFamily,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = if (isSel) {
+                                        if (isDark) EditorialHoney else EditorialHoneyDeep
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
                             }
-                        )
+                        }
                     }
                 }
             }
@@ -946,7 +1063,127 @@ fun CollectionTrendSparklineCard(
 }
 
 /**
- * High-contrast dark ink highlight tile inspired by the Possession 55% / 45% block in Image 1.
+ * Compact Bento KPI tile designed for 2-column summary rows across Owner and Resident dashboards.
+ * Supports high-contrast Obsidian ink style or crisp light tonal style with optional progress bar.
+ */
+@Composable
+fun BentoMiniMetricTile(
+    eyebrow: String,
+    value: String,
+    caption: String,
+    modifier: Modifier = Modifier,
+    darkStyle: Boolean = false,
+    progressFraction: Float? = null,
+    accentColor: Color = EditorialHoney,
+    icon: ImageVector? = null,
+    onClick: (() -> Unit)? = null
+) {
+    val isDark = LocalNestPgDarkTheme.current
+    val animatedProgress by animateFloatAsState(
+        targetValue = (progressFraction ?: 0f).coerceIn(0f, 1f),
+        animationSpec = tween(480),
+        label = "bento_tile_progress"
+    )
+    val bgColor = when {
+        darkStyle && isDark -> EditorialInkMuted
+        darkStyle -> EditorialInk
+        else -> MaterialTheme.colorScheme.surfaceContainerLowest
+    }
+    val borderColor = when {
+        darkStyle && isDark -> EditorialHoneyBorder.copy(alpha = 0.4f)
+        darkStyle -> EditorialInk
+        else -> MaterialTheme.colorScheme.outlineVariant
+    }
+    val eyebrowColor = if (darkStyle) EditorialDarkMutedLabel else MaterialTheme.colorScheme.onSurfaceVariant
+    val valueColor = if (darkStyle) accentColor else MaterialTheme.colorScheme.onSurface
+    val captionColor = if (darkStyle) EditorialDarkCaption else MaterialTheme.colorScheme.onSurfaceVariant
+
+    Surface(
+        color = bgColor,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, borderColor),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        modifier = modifier
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .let { m -> if (onClick != null) m.clickable(onClick = onClick, role = Role.Button) else m }
+            .semantics(mergeDescendants = true) {
+                contentDescription = "$eyebrow: $value, $caption"
+            }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = eyebrow.uppercase(),
+                    fontFamily = DmMonoFontFamily,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = eyebrowColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (icon != null) {
+                    Spacer(Modifier.width(6.dp))
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = if (darkStyle) accentColor else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+            Text(
+                text = value,
+                fontFamily = DmMonoFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 22.sp,
+                color = valueColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (progressFraction != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(
+                            if (darkStyle) Color.White.copy(alpha = 0.18f)
+                            else MaterialTheme.colorScheme.surfaceContainerHigh
+                        )
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(animatedProgress)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(accentColor)
+                    )
+                }
+            }
+            Text(
+                text = caption,
+                style = MaterialTheme.typography.labelSmall,
+                color = captionColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/**
+ * High-contrast dark ink highlight tile for ratio metrics.
  */
 @Composable
 fun EditorialDarkHighlightTile(
@@ -961,18 +1198,22 @@ fun EditorialDarkHighlightTile(
     val isDark = LocalNestPgDarkTheme.current
     val fillFrac by animateFloatAsState(
         targetValue = (leftPercent / 100f).coerceIn(0f, 1f),
-        animationSpec = tween(600),
+        animationSpec = tween(550),
         label = "dark_tile_bar"
     )
     Surface(
         color = if (isDark) EditorialInkMuted else EditorialInk,
         contentColor = Color.White,
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         border = BorderStroke(1.dp, if (isDark) EditorialHoneyBorder.copy(alpha = 0.4f) else EditorialInk),
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(RoundedCornerShape(20.dp))
             .let { m -> if (onClick != null) m.clickable(onClick = onClick) else m }
+            .semantics(mergeDescendants = true) {
+                contentDescription = "$title: $leftPercent% $leftLabel, $rightPercent% $rightLabel"
+            }
     ) {
         Column(
             modifier = Modifier
@@ -983,9 +1224,8 @@ fun EditorialDarkHighlightTile(
             Text(
                 text = title,
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                color = Color(0xFFD5D1C8)
+                color = EditorialDarkMutedLabel
             )
-            // Split horizontal honey-gold ratio bar
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1017,7 +1257,7 @@ fun EditorialDarkHighlightTile(
                     Text(
                         text = leftLabel,
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFFCFCAC0)
+                        color = EditorialDarkCaption
                     )
                 }
                 Column(horizontalAlignment = Alignment.End) {
@@ -1031,7 +1271,7 @@ fun EditorialDarkHighlightTile(
                     Text(
                         text = rightLabel,
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFFCFCAC0)
+                        color = EditorialDarkCaption
                     )
                 }
             }

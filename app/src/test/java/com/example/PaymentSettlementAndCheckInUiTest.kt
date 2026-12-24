@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -27,7 +28,7 @@ import com.example.data.model.TenantEntity
 import com.example.data.repository.PgRepository
 import com.example.ui.components.RecordPaymentDialog
 import com.example.ui.components.SettleMoveOutDialog
-import com.example.ui.components.TenantFormDialog
+import com.example.ui.components.TenantFormScreen
 import com.example.ui.util.BillingMonthUtil
 import java.util.Calendar
 import kotlinx.coroutines.test.runTest
@@ -200,7 +201,7 @@ class PaymentSettlementAndCheckInUiTest {
     }
 
     @Test
-    fun `TenantFormDialog displays check-in date picker defaulting to today and saves selected date`() = runTest {
+    fun `TenantFormScreen displays check-in date picker defaulting to today and saves selected date`() = runTest {
         var savedTenant: TenantEntity? = null
         val room = RoomEntity(
             id = 1L,
@@ -214,7 +215,7 @@ class PaymentSettlementAndCheckInUiTest {
 
         composeRule.setContent {
             MaterialTheme {
-                TenantFormDialog(
+                TenantFormScreen(
                     rooms = listOf(RoomWithOccupancy(room = room, activeTenants = emptyList())),
                     currencySymbol = "₹",
                     onDismiss = {},
@@ -223,6 +224,11 @@ class PaymentSettlementAndCheckInUiTest {
             }
         }
         composeRule.waitForIdle()
+
+        // Grouped cards are displayed
+        composeRule.onNodeWithText("GUEST").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("ROOM & RENT").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("ID & CONTACT").performScrollTo().assertIsDisplayed()
 
         // Defaults to today and shows first-month preview
         composeRule.onNodeWithTag("tenant_checkin_date_button").performScrollTo().assertIsDisplayed()
@@ -266,5 +272,94 @@ class PaymentSettlementAndCheckInUiTest {
         } finally {
             db.close()
         }
+    }
+
+    @Test
+    fun `TenantFormScreen shows inline errors and only prompts discard when edited`() {
+        var dismissedCount = 0
+        val room = RoomEntity(
+            id = 1L,
+            roomNumber = "101",
+            floor = 1,
+            totalBeds = 2,
+            rentPerBed = 10000,
+            securityDeposit = 15000
+        )
+
+        composeRule.setContent {
+            MaterialTheme {
+                TenantFormScreen(
+                    rooms = listOf(RoomWithOccupancy(room = room, activeTenants = emptyList())),
+                    currencySymbol = "₹",
+                    onDismiss = { dismissedCount++ },
+                    onSave = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Closing untouched form dismisses immediately with no discard dialog
+        composeRule.onNodeWithTag("tenant_form_close_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, dismissedCount)
+        composeRule.onNodeWithTag("confirm_discard_tenant_button").assertDoesNotExist()
+
+        // Submit empty form -> inline field errors appear
+        composeRule.onNodeWithTag("tenant_rent_input").performScrollTo().performTextClearance()
+        composeRule.onNodeWithTag("save_tenant_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tenant_name_input").performScrollTo()
+        composeRule.onNodeWithTag("tenant_name_error", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("tenant_phone_error", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("tenant_rent_input").performScrollTo()
+        composeRule.onNodeWithTag("tenant_rent_error", useUnmergedTree = true).assertIsDisplayed()
+
+        // Now form is dirty -> closing opens discard dialog; Keep Editing retains form; Discard closes
+        composeRule.onNodeWithTag("tenant_form_close_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("confirm_discard_tenant_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("keep_editing_tenant_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, dismissedCount)
+
+        composeRule.onNodeWithTag("tenant_form_close_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("confirm_discard_tenant_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(2, dismissedCount)
+    }
+
+    @Test
+    fun `TenantFormScreen preserves entered fields across state restoration`() {
+        val restorationTester = StateRestorationTester(composeRule)
+        val room = RoomEntity(
+            id = 1L,
+            roomNumber = "202",
+            floor = 2,
+            totalBeds = 2,
+            rentPerBed = 11000,
+            securityDeposit = 20000
+        )
+
+        restorationTester.setContent {
+            MaterialTheme {
+                TenantFormScreen(
+                    rooms = listOf(RoomWithOccupancy(room = room, activeTenants = emptyList())),
+                    currencySymbol = "₹",
+                    onDismiss = {},
+                    onSave = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("tenant_name_input").performScrollTo().performTextInput("Vikram Rao")
+        composeRule.onNodeWithTag("tenant_phone_input").performScrollTo().performTextInput("9845099887")
+        composeRule.waitForIdle()
+
+        restorationTester.emulateSavedInstanceStateRestore()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("tenant_name_input").performScrollTo().assertTextContains("Vikram Rao")
+        composeRule.onNodeWithTag("tenant_phone_input").performScrollTo().assertTextContains("9845099887")
     }
 }

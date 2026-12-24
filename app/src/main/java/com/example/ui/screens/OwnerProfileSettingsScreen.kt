@@ -65,6 +65,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -116,22 +117,22 @@ fun OwnerProfileSettingsScreen(
 
     BackHandler(onBack = onBack)
 
-    // Editable Property Identity fields
-    var propertyName by remember(profile.propertyName) { mutableStateOf(profile.propertyName) }
-    var address by remember(profile.address) { mutableStateOf(profile.address) }
-    var managerName by remember(profile.managerName) { mutableStateOf(profile.managerName) }
-    var managerPhone by remember(profile.managerPhone) { mutableStateOf(profile.managerPhone) }
-    var upiId by remember(profile.upiId) { mutableStateOf(profile.upiId) }
+    // Editable Property Identity fields (survive rotation)
+    var propertyName by rememberSaveable(profile.propertyName) { mutableStateOf(profile.propertyName) }
+    var address by rememberSaveable(profile.address) { mutableStateOf(profile.address) }
+    var managerName by rememberSaveable(profile.managerName) { mutableStateOf(profile.managerName) }
+    var managerPhone by rememberSaveable(profile.managerPhone) { mutableStateOf(profile.managerPhone) }
+    var upiId by rememberSaveable(profile.upiId) { mutableStateOf(profile.upiId) }
 
-    // Editable Billing & Late Fee fields
-    var rentDueDayText by remember(profile.rentDueDay) { mutableStateOf(profile.rentDueDay.toString()) }
-    var lateFeeEnabled by remember(profile.lateFeeEnabled) { mutableStateOf(profile.lateFeeEnabled) }
-    var lateFeeGraceText by remember(profile.lateFeeGraceDays) { mutableStateOf(profile.lateFeeGraceDays.toString()) }
-    var lateFeeType by remember(profile.lateFeeType) { mutableStateOf(profile.lateFeeRuleType) }
-    var lateFeeAmountText by remember(profile.lateFeeAmount) { mutableStateOf(profile.lateFeeAmount.toString()) }
+    // Editable Billing & Late Fee fields (survive rotation)
+    var rentDueDayText by rememberSaveable(profile.rentDueDay) { mutableStateOf(profile.rentDueDay.toString()) }
+    var lateFeeEnabled by rememberSaveable(profile.lateFeeEnabled) { mutableStateOf(profile.lateFeeEnabled) }
+    var lateFeeGraceText by rememberSaveable(profile.lateFeeGraceDays) { mutableStateOf(profile.lateFeeGraceDays.toString()) }
+    var lateFeeType by rememberSaveable(profile.lateFeeType) { mutableStateOf(profile.lateFeeRuleType) }
+    var lateFeeAmountText by rememberSaveable(profile.lateFeeAmount) { mutableStateOf(profile.lateFeeAmount.toString()) }
 
-    var showChangePinDialog by remember { mutableStateOf(false) }
-    var showResetDemoConfirm by remember { mutableStateOf(false) }
+    var showChangePinDialog by rememberSaveable { mutableStateOf(false) }
+    var showResetDemoConfirm by rememberSaveable { mutableStateOf(false) }
     var isSharingPoster by remember { mutableStateOf(false) }
 
     val effectiveUpi = upiId.trim()
@@ -215,7 +216,7 @@ fun OwnerProfileSettingsScreen(
                     .fillMaxSize()
                     .widthIn(max = 840.dp),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 // 1. Owner & Property Identity Card
                 item {

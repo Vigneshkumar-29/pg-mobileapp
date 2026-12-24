@@ -20,6 +20,7 @@ import com.example.data.model.TenantEntity
 import com.example.data.model.UserSessionEntity
 import com.example.data.model.parseReversedPaymentId
 import com.example.data.model.reversalReferencePrefix
+import com.example.data.model.stripFlaggedNote
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -197,6 +198,7 @@ interface PgDao {
             status = newStatus.name,
             paymentMode = if (totalPaid > 0) paymentMode else "",
             paidDateMillis = if (totalPaid > 0) paidAtMillis else null,
+            note = stripFlaggedNote(current.note),
             submittedAmount = if (clearSubmitted) 0 else current.submittedAmount,
             submittedMode = if (clearSubmitted) "" else current.submittedMode,
             submittedRef = if (clearSubmitted) "" else current.submittedRef,

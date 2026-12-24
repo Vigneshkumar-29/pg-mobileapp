@@ -165,6 +165,22 @@ fun parseReversedPaymentId(payment: PaymentEntity): Long? {
     return match.groupValues.getOrNull(1)?.toLongOrNull()
 }
 
+const val PAYMENT_FLAGGED_PREFIX = "Payment flagged:"
+
+fun stripFlaggedNote(note: String): String {
+    if (note.isBlank()) return ""
+    return note.split("|")
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && !it.startsWith(PAYMENT_FLAGGED_PREFIX, ignoreCase = true) }
+        .joinToString(" | ")
+}
+
+fun withFlaggedNote(existingNote: String, reason: String): String {
+    val cleanBase = stripFlaggedNote(existingNote)
+    val flagged = "$PAYMENT_FLAGGED_PREFIX ${reason.trim()}"
+    return if (cleanBase.isEmpty()) flagged else "$cleanBase | $flagged"
+}
+
 @Entity(tableName = "move_out_notices")
 data class MoveOutNoticeEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,

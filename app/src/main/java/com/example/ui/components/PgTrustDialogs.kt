@@ -41,8 +41,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,11 +73,11 @@ fun EditRentBillDialog(
     onSave: (baseRent: Int, electricityCharge: Int, extraAdjustment: Int, note: String) -> Unit
 ) {
     val record = recordDetails.record
-    var baseRentText by remember { mutableStateOf(record.effectiveBaseRent.toString()) }
-    var electricityText by remember { mutableStateOf(record.electricityCharge.toString()) }
-    var isDiscount by remember { mutableStateOf(record.extraAdjustment < 0) }
-    var adjustmentAbsText by remember { mutableStateOf(kotlin.math.abs(record.extraAdjustment).toString()) }
-    var note by remember { mutableStateOf(record.note) }
+    var baseRentText by rememberSaveable(record.id) { mutableStateOf(record.effectiveBaseRent.toString()) }
+    var electricityText by rememberSaveable(record.id) { mutableStateOf(record.electricityCharge.toString()) }
+    var isDiscount by rememberSaveable(record.id) { mutableStateOf(record.extraAdjustment < 0) }
+    var adjustmentAbsText by rememberSaveable(record.id) { mutableStateOf(kotlin.math.abs(record.extraAdjustment).toString()) }
+    var note by rememberSaveable(record.id) { mutableStateOf(record.note) }
 
     val baseVal = baseRentText.toIntOrNull() ?: 0
     val elecVal = electricityText.toIntOrNull() ?: 0
@@ -262,7 +264,7 @@ fun RejectPaymentDialog(
         "Incorrect transfer amount",
         "Duplicate screenshot / ref"
     )
-    var reason by remember { mutableStateOf(quickReasons.first()) }
+    var reason by rememberSaveable(recordDetails.record.id) { mutableStateOf(quickReasons.first()) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -349,9 +351,9 @@ fun SubmitMoveOutDialog(
     onSubmit: (plannedVacateDateMillis: Long, reason: String) -> Unit
 ) {
     val noticeOptions = listOf(30, 45, 60, 15)
-    var selectedDays by remember { mutableIntStateOf(30) }
-    var reason by remember { mutableStateOf("") }
-    val now = remember { System.currentTimeMillis() }
+    var selectedDays by rememberSaveable { mutableIntStateOf(30) }
+    var reason by rememberSaveable { mutableStateOf("") }
+    val now by rememberSaveable { mutableLongStateOf(System.currentTimeMillis()) }
     val plannedMillis = now + TimeUnit.DAYS.toMillis(selectedDays.toLong())
     val estimatedRefund = (depositHeld - pendingRent).coerceAtLeast(0)
 
@@ -511,11 +513,11 @@ fun SettleMoveOutDialog(
     onSettleAndVacate: (pendingRentDeducted: Int, otherDeductions: Int, deductionNote: String) -> Unit
 ) {
     val deposit = notice.depositHeld.coerceAtLeast(0)
-    var pendingRentText by remember {
+    var pendingRentText by rememberSaveable(notice.id) {
         mutableStateOf(currentPendingRent.coerceAtMost(deposit).toString())
     }
-    var otherDeductionsText by remember { mutableStateOf("0") }
-    var deductionNote by remember { mutableStateOf(notice.deductionNote) }
+    var otherDeductionsText by rememberSaveable(notice.id) { mutableStateOf("0") }
+    var deductionNote by rememberSaveable(notice.id) { mutableStateOf(notice.deductionNote) }
 
     val pendingVal = pendingRentText.toIntOrNull() ?: 0
     val otherVal = otherDeductionsText.toIntOrNull() ?: 0
@@ -843,11 +845,11 @@ fun ChangeOwnerPinDialog(
     onDismiss: () -> Unit,
     onChangePin: (currentPin: String, newPin: String, onResult: (Result<Unit>) -> Unit) -> Unit
 ) {
-    var currentPin by remember { mutableStateOf("") }
-    var newPin by remember { mutableStateOf("") }
-    var confirmPin by remember { mutableStateOf("") }
-    var showPins by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var currentPin by rememberSaveable { mutableStateOf("") }
+    var newPin by rememberSaveable { mutableStateOf("") }
+    var confirmPin by rememberSaveable { mutableStateOf("") }
+    var showPins by rememberSaveable { mutableStateOf(false) }
+    var errorMessage by rememberSaveable { mutableStateOf<String?>(null) }
     var isSaving by remember { mutableStateOf(false) }
 
     val transformation = if (showPins) VisualTransformation.None else PasswordVisualTransformation()
@@ -989,6 +991,8 @@ fun ConfirmActionDialog(
     confirmLabel: String,
     isDestructive: Boolean = true,
     confirmTestTag: String = "confirm_action_button",
+    dismissLabel: String? = null,
+    dismissTestTag: String? = null,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit
 ) {
@@ -1024,8 +1028,11 @@ fun ConfirmActionDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.action_cancel))
+            TextButton(
+                onClick = onDismiss,
+                modifier = if (dismissTestTag != null) Modifier.testTag(dismissTestTag) else Modifier
+            ) {
+                Text(dismissLabel ?: stringResource(R.string.action_cancel))
             }
         }
     )

@@ -637,7 +637,7 @@ class PgRepository(
             record.copy(
                 amountPaid = actualPaid,
                 status = revertedStatus.name,
-                note = "Payment flagged: $cleanReason",
+                note = com.example.data.model.withFlaggedNote(record.note, cleanReason),
                 submittedAmount = 0,
                 submittedMode = "",
                 submittedRef = "",

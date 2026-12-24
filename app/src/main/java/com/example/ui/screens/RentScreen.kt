@@ -20,18 +20,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,6 +46,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -75,6 +80,7 @@ fun RentScreen(
     onNextMonth: () -> Unit,
     onGenerateDues: () -> Unit,
     onSelectFilter: (RentFilter) -> Unit,
+    onSearchChange: (String) -> Unit,
     onRecordPayment: (RentRecordWithDetails) -> Unit,
     onQuickMarkPaid: (RentRecordWithDetails) -> Unit,
     onApprovePayment: (RentRecordWithDetails) -> Unit,
@@ -220,8 +226,8 @@ fun RentScreen(
                 val overdueTotal = overdueInMonth.sumOf { it.balanceDue }
                 val unappliedCount = overdueInMonth.count { it.pendingLateFeeDelta > 0 }
                 NestPgCard(
-                    containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
-                    borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.35f),
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.45f),
                     accentColor = MaterialTheme.colorScheme.error,
                     cornerRadius = 18.dp,
                     modifier = Modifier.testTag("rent_overdue_banner")
@@ -250,7 +256,7 @@ fun RentScreen(
                                         "Send a reminder with UPI ID and due amount"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
+                                    color = MaterialTheme.colorScheme.onErrorContainer
                                 )
                             }
                         }
@@ -302,15 +308,43 @@ fun RentScreen(
             }
         }
 
+        if (uiState.monthRentRecords.isNotEmpty() || uiState.rentSearchQuery.isNotEmpty()) {
+            item {
+                OutlinedTextField(
+                    value = uiState.rentSearchQuery,
+                    onValueChange = onSearchChange,
+                    placeholder = { Text("Search name, room, phone or note...") },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (uiState.rentSearchQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = { onSearchChange("") },
+                                modifier = Modifier.testTag("rent_search_clear_button")
+                            ) {
+                                Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("rent_search_input")
+                )
+            }
+        }
+
         // Filter Tabs & Invoice Ledger inside Signature Honey-Gold FolderTabbedTray
         item {
             val verifyingInMonth = uiState.monthRentRecords.count { it.rentStatus == RentStatus.VERIFYING }
             val paidInMonth = uiState.monthRentRecords.count { it.rentStatus == RentStatus.PAID }
+            val unpaidInMonth = uiState.monthRentRecords.count { it.rentStatus != RentStatus.PAID }
             val pendingInMonth = uiState.monthRentRecords.count { it.rentStatus == RentStatus.PENDING }
             val partialInMonth = uiState.monthRentRecords.count { it.rentStatus == RentStatus.PARTIAL }
             val tabs = RentFilter.entries.map { filter ->
                 val count = when (filter) {
                     RentFilter.ALL -> uiState.monthRentRecords.size
+                    RentFilter.UNPAID -> unpaidInMonth
                     RentFilter.OVERDUE -> overdueInMonth.size
                     RentFilter.VERIFYING -> verifyingInMonth
                     RentFilter.PENDING -> pendingInMonth
@@ -336,15 +370,15 @@ fun RentScreen(
                 if (uiState.filteredRentRecords.isEmpty()) {
                     EmptyStateCard(
                         icon = Icons.Filled.Payments,
-                        title = if (uiState.monthRentRecords.isEmpty()) {
-                            stringResource(R.string.empty_rent_title)
-                        } else {
-                            "No ${uiState.rentFilter.label.lowercase()} invoices"
+                        title = when {
+                            uiState.monthRentRecords.isEmpty() -> stringResource(R.string.empty_rent_title)
+                            uiState.rentSearchQuery.isNotBlank() -> "No invoices match \"${uiState.rentSearchQuery.trim()}\""
+                            else -> "No ${uiState.rentFilter.label.lowercase()} invoices"
                         },
-                        subtitle = if (uiState.monthRentRecords.isEmpty()) {
-                            stringResource(R.string.empty_rent_subtitle)
-                        } else {
-                            "Switch the tab above to view other invoices for this month."
+                        subtitle = when {
+                            uiState.monthRentRecords.isEmpty() -> stringResource(R.string.empty_rent_subtitle)
+                            uiState.rentSearchQuery.isNotBlank() -> "Try clearing your search or switching tabs."
+                            else -> "Switch the tab above to view other invoices for this month."
                         },
                         primaryActionLabel = if (uiState.monthRentRecords.isEmpty() && summary.activeTenants > 0) {
                             stringResource(R.string.btn_generate_dues)
@@ -454,7 +488,9 @@ private fun RentInvoiceCard(
 
             // Fintech ledger financial row: breakdown meta left, prominent amount right
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics(mergeDescendants = true) {},
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Bottom
             ) {
@@ -537,9 +573,9 @@ private fun RentInvoiceCard(
             when (item.rentStatus) {
                 RentStatus.VERIFYING -> {
                     Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
+                        color = MaterialTheme.colorScheme.primaryContainer,
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(

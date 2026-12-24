@@ -19,13 +19,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Bathroom
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MeetingRoom
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -45,6 +50,7 @@ import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.NestPgCard
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.DmMonoFontFamily
+import com.example.ui.theme.EditorialChipTextLight
 import com.example.ui.theme.EditorialHoney
 import com.example.ui.theme.EditorialHoneyDeep
 import com.example.ui.theme.EditorialHoneySoft
@@ -59,6 +65,7 @@ fun RoomsScreen(
     uiState: PgUiState,
     onSelectFloor: (Int?) -> Unit,
     onToggleVacantOnly: () -> Unit,
+    onSearchChange: (String) -> Unit,
     onAddRoom: () -> Unit,
     onSelectRoom: (RoomWithOccupancy) -> Unit,
     onQuickCheckIn: (Long) -> Unit,
@@ -84,6 +91,32 @@ fun RoomsScreen(
                     fontFamily = DmMonoFontFamily,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        if (uiState.rooms.isNotEmpty() || uiState.roomSearchQuery.isNotEmpty()) {
+            item {
+                OutlinedTextField(
+                    value = uiState.roomSearchQuery,
+                    onValueChange = onSearchChange,
+                    placeholder = { Text("Search room number, floor or guest...") },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (uiState.roomSearchQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = { onSearchChange("") },
+                                modifier = Modifier.testTag("room_search_clear_button")
+                            ) {
+                                Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("room_search_input")
                 )
             }
         }
@@ -132,13 +165,15 @@ fun RoomsScreen(
                     icon = Icons.Filled.MeetingRoom,
                     title = if (uiState.rooms.isEmpty()) {
                         stringResource(R.string.empty_rooms_title)
+                    } else if (uiState.roomSearchQuery.isNotBlank()) {
+                        "No rooms match \"${uiState.roomSearchQuery.trim()}\""
                     } else {
                         "No rooms match your filter"
                     },
                     subtitle = if (uiState.rooms.isEmpty()) {
                         stringResource(R.string.empty_rooms_subtitle)
                     } else {
-                        "Try clearing the floor or vacancy filter to see all rooms."
+                        "Try clearing your search, floor, or vacancy filter to see all rooms."
                     },
                     primaryActionLabel = if (uiState.rooms.isEmpty()) {
                         stringResource(R.string.action_add_room)
@@ -191,9 +226,9 @@ private fun RoomCard(
         else -> EditorialInk
     }
     val badgeSubFg = when {
-        !roomWithOccupancy.isFull && isDark -> EditorialInk.copy(alpha = 0.78f)
+        !roomWithOccupancy.isFull && isDark -> EditorialChipTextLight
         !roomWithOccupancy.isFull -> EditorialHoney
-        isDark -> EditorialHoney.copy(alpha = 0.78f)
+        isDark -> EditorialHoney
         else -> EditorialHoneyDeep
     }
 
@@ -217,7 +252,9 @@ private fun RoomCard(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics(mergeDescendants = true) {}
                 ) {
                     Surface(
                         color = badgeBg,
@@ -237,7 +274,7 @@ private fun RoomCard(
                             Text(
                                 text = "FL ${room.floor}",
                                 color = badgeSubFg,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
                             )
                         }
                     }

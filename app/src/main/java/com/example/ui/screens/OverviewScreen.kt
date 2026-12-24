@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -47,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,6 +58,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -68,9 +71,9 @@ import com.example.data.model.MoveOutNoticeEntity
 import com.example.data.model.RentRecordWithDetails
 import com.example.data.model.RentStatus
 import com.example.ui.components.AmberCapPillButton
+import com.example.ui.components.BentoMiniMetricTile
 import com.example.ui.components.CollectionTrendPoint
 import com.example.ui.components.CollectionTrendSparklineCard
-import com.example.ui.components.EditorialDarkHighlightTile
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.FolderTabOption
 import com.example.ui.components.FolderTabbedTray
@@ -86,11 +89,8 @@ import com.example.ui.components.moveOutAccentColor
 import com.example.ui.components.rentStatusAccentColor
 import com.example.ui.theme.DmMonoFontFamily
 import com.example.ui.theme.EditorialHoney
-import com.example.ui.theme.EditorialHoneyBorder
 import com.example.ui.theme.EditorialHoneyDeep
-import com.example.ui.theme.EditorialHoneySoft
 import com.example.ui.theme.EditorialHoneyTrayBorderDark
-import com.example.ui.theme.EditorialHoneyTrayDark
 import com.example.ui.theme.EditorialInk
 import com.example.ui.theme.LocalNestPgDarkTheme
 import com.example.ui.util.BillingMonthUtil
@@ -138,7 +138,7 @@ fun OverviewScreen(
     }
     val activeIssues = uiState.issues.filter { IssueStatus.fromName(it.status) != IssueStatus.RESOLVED }
 
-    var selectedDeskTab by remember { mutableStateOf(DeskTab.ALL) }
+    var selectedDeskTab by rememberSaveable { mutableStateOf(DeskTab.ALL) }
 
     val trendPoints = remember(uiState.allRentRecords, uiState.selectedBillingMonth) {
         val selectedKey = uiState.selectedBillingMonth
@@ -170,7 +170,7 @@ fun OverviewScreen(
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // 1. Editorial Avatar Greeting Header
         item {
@@ -227,7 +227,59 @@ fun OverviewScreen(
             )
         }
 
-        // 3. Signature Dual Ink-Black + Amber-Cap Pill CTAs (Hick's Law: 2 decisive actions)
+        // 3. Bento 2-Column KPI Summary Row (Occupancy | Action Queue)
+        item {
+            val occupiedPct = summary.occupancyPercent.coerceIn(0, 100)
+            val actionQueueCount = overdueRents.size + verifyingRents.size + activeIssues.size
+            val queueBreakdown = buildList {
+                if (overdueRents.isNotEmpty()) add("${overdueRents.size} overdue")
+                if (verifyingRents.isNotEmpty()) add("${verifyingRents.size} UTR")
+                if (activeIssues.isNotEmpty()) add("${activeIssues.size} open")
+            }.joinToString(" · ").ifEmpty { "All queues clear" }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                BentoMiniMetricTile(
+                    eyebrow = "Occupancy",
+                    value = "$occupiedPct%",
+                    caption = "${summary.occupiedBeds}/${summary.totalBeds} beds filled",
+                    darkStyle = true,
+                    progressFraction = occupiedPct / 100f,
+                    accentColor = EditorialHoney,
+                    icon = Icons.Filled.HomeWork,
+                    onClick = onOpenRoomsTab,
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 112.dp)
+                        .testTag("overview_occupancy_card")
+                )
+                BentoMiniMetricTile(
+                    eyebrow = "Action Queue",
+                    value = "$actionQueueCount",
+                    caption = queueBreakdown,
+                    darkStyle = false,
+                    accentColor = if (overdueRents.isNotEmpty()) MaterialTheme.colorScheme.error else EditorialHoneyDeep,
+                    icon = if (overdueRents.isNotEmpty()) Icons.Filled.WarningAmber else Icons.Filled.CheckCircle,
+                    onClick = {
+                        when {
+                            overdueRents.isNotEmpty() -> selectedDeskTab = DeskTab.OVERDUE
+                            verifyingRents.isNotEmpty() -> selectedDeskTab = DeskTab.APPROVALS
+                            activeMoveOuts.isNotEmpty() -> selectedDeskTab = DeskTab.MOVE_OUTS
+                            activeIssues.isNotEmpty() -> selectedDeskTab = DeskTab.ISSUES
+                            else -> onOpenIssuesTab()
+                        }
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 112.dp)
+                        .testTag("overview_action_queue_card")
+                )
+            }
+        }
+
+        // 4. Signature Dual Ink-Black + Amber-Cap Pill CTAs (Hick's Law: 2 decisive actions)
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -253,7 +305,7 @@ fun OverviewScreen(
             }
         }
 
-        // 4. Smooth 6-Month Collection Trend Sparkline Chart
+        // 5. Dual-Series 6-Month Collection Trend Chart (Collected vs Expected)
         item {
             CollectionTrendSparklineCard(
                 points = trendPoints,
@@ -261,20 +313,6 @@ fun OverviewScreen(
                 title = "Collection Trend",
                 subtitle = "${uiState.profile.propertyName} · Last 6 months",
                 onClick = onOpenRentTab
-            )
-        }
-
-        // 5. High-Contrast Ink-Black Occupancy Highlight Tile
-        item {
-            val occupiedPct = summary.occupancyPercent.coerceIn(0, 100)
-            EditorialDarkHighlightTile(
-                title = "Room Occupancy · ${summary.occupiedBeds}/${summary.totalBeds} Beds",
-                leftPercent = occupiedPct,
-                leftLabel = "${summary.occupiedBeds} Filled",
-                rightPercent = (100 - occupiedPct).coerceIn(0, 100),
-                rightLabel = "${summary.vacantBeds} Vacant",
-                onClick = onOpenRoomsTab,
-                modifier = Modifier.testTag("overview_occupancy_card")
             )
         }
 
@@ -750,13 +788,13 @@ private fun OverviewPendingRentCard(
                 modifier = Modifier
                     .size(38.dp)
                     .clip(RoundedCornerShape(11.dp))
-                    .background(EditorialHoneySoft),
+                    .background(MaterialTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Filled.AccountBalanceWallet,
                     contentDescription = null,
-                    tint = EditorialInk,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -881,6 +919,7 @@ private fun SecondaryShortcutChip(
             .height(62.dp)
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
+            .semantics(mergeDescendants = true) {}
             .testTag(testTag)
     ) {
         Column(
